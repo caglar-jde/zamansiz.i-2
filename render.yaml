@@ -1,0 +1,25 @@
+# Render Blueprint — Zamansız video studio
+# Render dashboard > New > Blueprint > pick this repo. Secrets (sync: false) are
+# asked for once in the dashboard and never stored in this file.
+services:
+  - type: web
+    name: zamansiz
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Free instances have 512 MB RAM; keep Node's heap below that.
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384
+      - key: SITE_PASSWORD
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: JAMENDO_CLIENT_ID
+        sync: false

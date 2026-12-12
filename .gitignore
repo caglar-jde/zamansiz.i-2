@@ -1,0 +1,19 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.cache/
+
+# Local-only files (personal tools, generated audio samples, npm lockfile)
+.claude/
+.codex/
+.mcp.json
+ses-ornekleri/
+package-lock.json
+
+# PWA service worker generated in dev mode
+dev-dist/

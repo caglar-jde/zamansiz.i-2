@@ -1,0 +1,16 @@
+node_modules
+dist
+build
+coverage
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.cache
+.claude
+.codex
+.mcp.json
+ses-ornekleri
+*.log
+Zamansiz-Baslat.cmd
