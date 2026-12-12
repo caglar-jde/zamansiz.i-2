@@ -326,6 +326,8 @@ const LANGUAGE_MODES: Array<{
   },
 ];
 
+type NarratorTabId = 'gemini' | 'elevenlabs' | 'free';
+
 interface NarratorPreset {
   id: string;
   voiceName:
@@ -345,10 +347,18 @@ interface NarratorPreset {
   label: string;
   toneTag: string;
   description: string;
+  topicBadge?: string;
+  recommendedTopics?: MainTopicId[];
   stylePrompt: string;
   sampleText: string;
   sampleTextEn: string;
   engineMode?: 'auto' | 'neural_free' | 'elevenlabs';
+}
+
+function getNarratorTabForPreset(preset: NarratorPreset): NarratorTabId {
+  if (preset.engineMode === 'elevenlabs') return 'elevenlabs';
+  if (preset.engineMode === 'neural_free') return 'free';
+  return 'gemini';
 }
 
 const DEFAULT_KINTSUGI_TOPIC = 'Kintsugi: Kırılan Yerlerinden Altınla Birleşmek';
@@ -404,76 +414,7 @@ function formatRelativeTimeTr(isoDate: string | null): string {
 }
 
 const NARRATOR_PRESETS: NarratorPreset[] = [
-  {
-    id: 'enceladus_intimate',
-    voiceName: 'Enceladus',
-    label: 'Sıcak & Doğal Anlatıcı (Enceladus)',
-    toneTag: 'Önerilen · İnsani & Samimi',
-    description:
-      'Yakın, içten, doğal nefesli ve duygusal derinliği yüksek erkek hikâyeci',
-    stylePrompt:
-      'Speak in natural, warm, heartfelt Turkish like a close friend telling a quiet story late at night — relaxed human rhythm, genuine emotion, and unhurried natural pauses.',
-    sampleText:
-      'Bazen en ağır sessizlik, kimseye anlatamadığın cümlelerin içinde saklıdır.',
-    sampleTextEn:
-      'Sometimes the heaviest silence hides inside the sentences you never told anyone.',
-  },
-  {
-    id: 'orus_deep',
-    voiceName: 'Orus',
-    label: 'Derin & Tok Erkek (Orus)',
-    toneTag: 'Ağırbaşlı & Güçlü',
-    description:
-      'Oturaklı, tok, güven veren ve belgesel sıcaklığında olgun erkek sesi',
-    stylePrompt:
-      'Speak in natural Turkish with a grounded, deep, resonant male storytelling voice — calm presence, unhurried pace, and sincere warmth.',
-    sampleText:
-      'Zamanı durduramazsın; ama attığın her adımı farkındalıkla derinleştirebilirsin.',
-    sampleTextEn:
-      'You cannot stop time, yet you can deepen every step you take with awareness.',
-  },
-  {
-    id: 'algenib_night',
-    voiceName: 'Algenib',
-    label: 'Gece Anlatıcısı (Algenib)',
-    toneTag: 'Gece Monoloğu · Karakterli',
-    description:
-      'Sakin, karakterli ve gece yarısı iç sesi hissi veren derin erkek anlatıcı',
-    stylePrompt:
-      'Speak in natural Turkish with an intimate, reflective late-night male voice — soft gravity, thoughtful pauses, and quiet emotional depth.',
-    sampleText:
-      'Günün sonunda herkes gitti, sessizce yok olmaktır o.',
-    sampleTextEn:
-      'At the end of the day everyone leaves, and quietly fading away is all that remains.',
-  },
-  {
-    id: 'iapetus_modern',
-    voiceName: 'Iapetus',
-    label: 'Doğal Modern Erkek (Iapetus)',
-    toneTag: 'Akıcı & Duru',
-    description:
-      'Zorlamasız, akıcı, modern ve güncel Reels temposuna doğal uyan erkek sesi',
-    stylePrompt:
-      'Speak in natural, conversational Turkish with a clear, modern, effortless male voice — fluent cadence and honest human delivery.',
-    sampleText:
-      'Her şeyi kontrol edemezsin. Sadece nasıl tepki vereceğini seçebilirsin.',
-    sampleTextEn:
-      'You cannot control everything. You can only choose how you respond.',
-  },
-  {
-    id: 'schedar_wise',
-    voiceName: 'Schedar',
-    label: 'Dingin & Bilge Ses (Schedar)',
-    toneTag: 'Huzurlu & Ölçülü',
-    description:
-      'Dengeli, dingin, felsefe ve farkındalık anlatımına yakışan bilge erkek tonu',
-    stylePrompt:
-      'Speak in natural Turkish with an even, serene, reassuring wise storyteller voice — measured rhythm and calm inner stillness.',
-    sampleText:
-      'Gerçek huzur dışarıdaki gürültüyü susturmakla değil, içindeki sesi duymakla başlar.',
-    sampleTextEn:
-      'True peace begins not by silencing outside noise, but by hearing the voice within.',
-  },
+  // --- 1. Sekme: Gemini (birbirinden farklı 6 erkek ses arketipi) ---
   {
     id: 'achird_warm',
     voiceName: 'Achird',
@@ -481,6 +422,8 @@ const NARRATOR_PRESETS: NarratorPreset[] = [
     toneTag: 'Sohbet Havasında',
     description:
       'İnsani tonlamalı, sıcak, yapaylıktan uzak doğal sohbet anlatıcısı',
+    topicBadge: 'İlişkiler · Hayat · Aile',
+    recommendedTopics: ['iliskiler', 'hayat', 'aile'],
     stylePrompt:
       'Speak in natural Turkish with a friendly, warm, human storytelling voice — natural inflection, gentle empathy, and smooth conversational flow.',
     sampleText:
@@ -489,29 +432,98 @@ const NARRATOR_PRESETS: NarratorPreset[] = [
       'As long as you run from pain, you stay small; the moment you shoulder it, your direction shifts.',
   },
   {
-    id: 'eleven_george',
-    voiceName: 'Charon',
-    label: 'ElevenLabs · George',
-    toneTag: 'Kredili · Hikâye Anlatıcısı',
+    id: 'algenib_night',
+    voiceName: 'Algenib',
+    label: 'Kısık & Puslu Gece Sesi (Algenib)',
+    toneTag: 'Hafif Pürüzlü · Gece',
     description:
-      'Sıcak, sürükleyici hikâye anlatıcısı erkek ses; doğal fısıltı yapar',
+      'Hafif kısık, pürüzlü ve geç saat iç sesi hissi veren karakterli erkek sesi',
+    topicBadge: 'Yalnızlık · Varoluş & Anlam',
+    recommendedTopics: ['yalnizlik', 'varolus'],
     stylePrompt:
-      'Speak in natural, warm Turkish with clear, unhurried human cadence.',
+      'Speak in natural Turkish with a slightly gravelly, weathered late-night male voice — quiet gravity, unhurried pauses, and understated emotional weight.',
     sampleText:
-      'Herkes bir şeyleri kaybeder; asıl mesele, ne kadar süre aradığındır.',
+      'Günün sonunda herkes gittiğinde, insan yalnızca kendi sesiyle baş başa kalır.',
     sampleTextEn:
-      'Everyone loses something; what matters is how long you keep searching.',
-    engineMode: 'elevenlabs',
+      'When everyone leaves at the end of the day, you are left alone with your own voice.',
   },
+  {
+    id: 'orus_deep',
+    voiceName: 'Orus',
+    label: 'Ağır & Otoriter Bariton (Orus)',
+    toneTag: 'Tok & Kararlı',
+    description:
+      'Kalın, oturaklı, net diksiyonlu ve ağırlığını hissettiren güçlü erkek bariton',
+    topicBadge: 'Stoacılık · Tarih',
+    recommendedTopics: ['stoacilik', 'tarih'],
+    stylePrompt:
+      'Speak in natural Turkish with a firm, deep, commanding male baritone — grounded presence, crisp articulation, and measured authority.',
+    sampleText:
+      'Zamanı durduramazsın; ama attığın her adımı disiplinle derinleştirebilirsin.',
+    sampleTextEn:
+      'You cannot stop time, yet you can deepen every step you take with discipline.',
+  },
+  {
+    id: 'enceladus_intimate',
+    voiceName: 'Enceladus',
+    label: 'Nefesli & Meditatif Ses (Enceladus)',
+    toneTag: 'Yumuşak & Yakın Mikrofon',
+    description:
+      'Yumuşak nefesli, sakin, dinginliği öne çıkaran yakın mikrofon anlatıcı',
+    topicBadge: 'Japon · Doğu · Psikoloji',
+    recommendedTopics: ['japon', 'dogu', 'psikoloji'],
+    stylePrompt:
+      'Speak in natural, breathy, gentle Turkish like a calm close-mic late-night meditation — soft texture, tender phrasing, and serene pauses.',
+    sampleText:
+      'Bazen en ağır sessizlik, kimseye anlatamadığın cümlelerin içinde saklıdır.',
+    sampleTextEn:
+      'Sometimes the heaviest silence hides inside the sentences you never told anyone.',
+  },
+  {
+    id: 'puck_brisk',
+    voiceName: 'Puck',
+    label: 'Dinamik & Vurucu Anlatıcı (Puck)',
+    toneTag: 'Canlı & Hızlı Kanca',
+    description:
+      'Daha genç, parlak tınılı ve ilk iki saniyede dikkat yakalayan ritmik erkek sesi',
+    topicBadge: 'Popüler · Sosyal Deneyler',
+    recommendedTopics: ['populer', 'sosyal_deneyler'],
+    stylePrompt:
+      'Speak in natural, crisp, lively Turkish with a clear, energetic younger male voice — engaging hook rhythm, clean emphasis, and modern Reels pacing.',
+    sampleText:
+      'Çoğu insan kalabalığa uyar; çünkü yanılmaktan değil, yalnız kalmaktan korkar.',
+    sampleTextEn:
+      'Most people follow the crowd not because they fear being wrong, but because they fear standing alone.',
+  },
+  {
+    id: 'charon_informative',
+    voiceName: 'Charon',
+    label: 'Belgesel & Düşünür Sesi (Charon)',
+    toneTag: 'Ölçülü & Entelektüel',
+    description:
+      'Dengeli, berrak ve düşünsel metinlere belgesel ciddiyeti katan klasik erkek sesi',
+    topicBadge: 'Felsefe · Sosyal Deneyler · Tarih',
+    recommendedTopics: ['felsefe', 'sosyal_deneyler', 'tarih'],
+    stylePrompt:
+      'Speak in natural Turkish with a calm, articulate, informative documentary narrator voice — steady intellectual cadence and clear thoughtful pauses.',
+    sampleText:
+      'Bir fikri gerçekten anlamak, ona itiraz edebildiğin yerde başlar.',
+    sampleTextEn:
+      'Truly understanding an idea begins at the point where you can question it.',
+  },
+
+  // --- 2. Sekme: ElevenLabs (Adam kalır, George kaldırıldı; birbirinden farklı 6 popüler erkek ses) ---
   {
     id: 'eleven_adam',
     voiceName: 'Charon',
-    label: 'ElevenLabs · Adam',
-    toneTag: 'Kredili · Sert & Kararlı',
+    label: 'Adam · Sert & Kararlı',
+    toneTag: 'Popüler · Güçlü Kanca',
     description:
-      'Baskın, kararlı ve güçlü erkek ses; vurucu girişlere uygun, doğal fısıltı yapar',
+      'Baskın, kalın ve vurucu erkek sesi; sarsıcı girişler ve yüzleşme anlatıları için, doğal fısıltı yapar',
+    topicBadge: 'Stoacılık · Psikoloji · Popüler',
+    recommendedTopics: ['stoacilik', 'psikoloji', 'populer'],
     stylePrompt:
-      'Speak in natural, warm Turkish with clear, unhurried human cadence.',
+      'Speak in natural, firm Turkish with decisive human cadence.',
     sampleText:
       'Korktuğun şey, çoğu zaman büyüdüğün yerdir.',
     sampleTextEn:
@@ -519,12 +531,100 @@ const NARRATOR_PRESETS: NarratorPreset[] = [
     engineMode: 'elevenlabs',
   },
   {
+    id: 'eleven_brian',
+    voiceName: 'Enceladus',
+    label: 'Brian · Derin & Şefkatli',
+    toneTag: 'Yumuşak & Güven Veren',
+    description:
+      'Derin, kadifemsi ve rahatlatıcı erkek hikâyeci; duygusal anlatılarda sıcak etki bırakır',
+    topicBadge: 'İlişkiler · Aile · Hayat',
+    recommendedTopics: ['iliskiler', 'aile', 'hayat'],
+    stylePrompt:
+      'Speak in warm, comforting Turkish with resonant calm pacing.',
+    sampleText:
+      'Bazı yaralar unutulduğu için değil, anlaşıldığı için kapanır.',
+    sampleTextEn:
+      'Some wounds close not because they are forgotten, but because they are understood.',
+    engineMode: 'elevenlabs',
+  },
+  {
+    id: 'eleven_daniel',
+    voiceName: 'Orus',
+    label: 'Daniel · Belgesel & Duru',
+    toneTag: 'Ölçülü & Entelektüel',
+    description:
+      'Berrak, ciddi ve belgesel spikeri ağırlığında seçkin erkek tonu; felsefe ve tarih metinlerine yakışır',
+    topicBadge: 'Felsefe · Tarih · Sosyal Deneyler',
+    recommendedTopics: ['felsefe', 'tarih', 'sosyal_deneyler'],
+    stylePrompt:
+      'Speak in measured, authoritative documentary Turkish.',
+    sampleText:
+      'Tarih aynı hataları değil, aynı unutkanlığı tekrar eder.',
+    sampleTextEn:
+      'History does not repeat the same mistakes; it repeats the same forgetfulness.',
+    engineMode: 'elevenlabs',
+  },
+  {
+    id: 'eleven_liam',
+    voiceName: 'Puck',
+    label: 'Liam · Genç & Dinamik',
+    toneTag: 'Modern Reels · Akıcı',
+    description:
+      'Genç, diri ve net telaffuzlu modern içerik üreticisi sesi; tempolu viral kurgularda parlar',
+    topicBadge: 'Popüler · Sosyal Deneyler · Psikoloji',
+    recommendedTopics: ['populer', 'sosyal_deneyler', 'psikoloji'],
+    stylePrompt:
+      'Speak in energetic, crisp, modern conversational Turkish.',
+    sampleText:
+      'Dikkatini nereye verirsen, hayatın sessizce oraya dönüşür.',
+    sampleTextEn:
+      'Wherever you place your attention, your life quietly turns into it.',
+    engineMode: 'elevenlabs',
+  },
+  {
+    id: 'eleven_callum',
+    voiceName: 'Algenib',
+    label: 'Callum · Kısık & Gergin',
+    toneTag: 'Gece Monoloğu · Puslu',
+    description:
+      'Kısık, pürüzlü ve hafif gerilimli karanlık anlatıcı; melankolik gece hikâyelerinde ayırt edicidir',
+    topicBadge: 'Yalnızlık · Varoluş & Anlam',
+    recommendedTopics: ['yalnizlik', 'varolus'],
+    stylePrompt:
+      'Speak in husky, intense, late-night reflective Turkish.',
+    sampleText:
+      'Kalabalığın ortasında susmak, bazen en yüksek çığlıktır.',
+    sampleTextEn:
+      'Staying silent in the middle of a crowd is sometimes the loudest scream.',
+    engineMode: 'elevenlabs',
+  },
+  {
+    id: 'eleven_bill',
+    voiceName: 'Schedar',
+    label: 'Bill · Bilge & Olgun',
+    toneTag: 'Ağırbaşlı · Usta Anlatıcı',
+    description:
+      'Yaş almış, dingin ve bilge mentor tınısı; Japon ve Doğu bilgeliği ile hayat derslerine derinlik katar',
+    topicBadge: 'Japon · Doğu · Felsefe',
+    recommendedTopics: ['japon', 'dogu', 'felsefe'],
+    stylePrompt:
+      'Speak in calm, mature, wise mentor Turkish with unhurried stillness.',
+    sampleText:
+      'Acele eden rüzgâr hiçbir dalı uzun süre taşıyamaz.',
+    sampleTextEn:
+      'A hurrying wind can never hold a branch for long.',
+    engineMode: 'elevenlabs',
+  },
+
+  // --- 3. Sekme: Kotasız (Yalnızca mevcut Giuseppe sesi kalır) ---
+  {
     id: 'neural_multi_giuseppe',
     voiceName: 'Enceladus',
     label: 'Çok Dilli · Giuseppe (Kotasız)',
     toneTag: 'Sınırsız · Derin & Duygusal',
     description:
       'Derin, duygusal ve tiyatral erkek ses; Türkçeyi hafif yabancı aksanla okur',
+    topicBadge: 'Tüm Konular · 0 Kota',
     stylePrompt:
       'Speak in natural, warm Turkish with clear, unhurried human cadence.',
     sampleText:
@@ -1398,12 +1498,21 @@ export default function App() {
     setCarouselOriginalBackup(null);
   };
 
-  // Default to warm natural storytelling voiceover (Enceladus / Native Turkish fallback)
+  // Default to Samimi & Akıcı Erkek (Achird)
   const [selectedPreset, setSelectedPreset] = useState<NarratorPreset>(
     () =>
-      NARRATOR_PRESETS.find((p) => p.id === 'enceladus_intimate') ??
+      NARRATOR_PRESETS.find((p) => p.id === 'achird_warm') ??
       NARRATOR_PRESETS[0],
   );
+  const [narratorTab, setNarratorTab] = useState<NarratorTabId>(() =>
+    getNarratorTabForPreset(
+      NARRATOR_PRESETS.find((p) => p.id === 'achird_warm') ??
+        NARRATOR_PRESETS[0],
+    ),
+  );
+  useEffect(() => {
+    setNarratorTab(getNarratorTabForPreset(selectedPreset));
+  }, [selectedPreset]);
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
   const [whisperFinalScene, setWhisperFinalScene] = useState<boolean>(true);
   const whisperFinalSceneRef = useRef<boolean>(whisperFinalScene);
@@ -8430,9 +8539,111 @@ export default function App() {
                         </p>
                       </div>
 
+                      {/* 3-Tab Voice Provider Selector: Gemini | ElevenLabs | Kotasız */}
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-2">
+                        <div
+                          role="tablist"
+                          aria-label="Seslendirici motor sekmeleri"
+                          className="inline-flex rounded-xl border border-stone-200 bg-[#FAF7F0] p-1"
+                        >
+                          {(
+                            [
+                              {
+                                id: 'gemini',
+                                label: 'Gemini',
+                                count: NARRATOR_PRESETS.filter(
+                                  (p) => getNarratorTabForPreset(p) === 'gemini',
+                                ).length,
+                              },
+                              {
+                                id: 'elevenlabs',
+                                label: 'ElevenLabs',
+                                count: NARRATOR_PRESETS.filter(
+                                  (p) =>
+                                    getNarratorTabForPreset(p) === 'elevenlabs',
+                                ).length,
+                              },
+                              {
+                                id: 'free',
+                                label: 'Kotasız',
+                                count: NARRATOR_PRESETS.filter(
+                                  (p) => getNarratorTabForPreset(p) === 'free',
+                                ).length,
+                              },
+                            ] as Array<{
+                              id: NarratorTabId;
+                              label: string;
+                              count: number;
+                            }>
+                          ).map((tab) => {
+                            const isTabActive = narratorTab === tab.id;
+                            const hasSelectedHere =
+                              getNarratorTabForPreset(selectedPreset) === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={isTabActive}
+                                onClick={() => setNarratorTab(tab.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                                  isTabActive
+                                    ? 'bg-[#221F1C] text-[#F5F0E6] shadow-xs'
+                                    : 'text-stone-700 hover:bg-white hover:text-stone-950'
+                                }`}
+                              >
+                                <span>{tab.label}</span>
+                                <span
+                                  className={`font-mono text-[10px] ${
+                                    isTabActive
+                                      ? 'text-amber-300'
+                                      : 'text-stone-400'
+                                  }`}
+                                >
+                                  {tab.count}
+                                </span>
+                                {hasSelectedHere && !isTabActive && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-1.5 w-1.5 rounded-full bg-amber-600"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <span className="text-[11px] text-stone-500">
+                          Seçili:{' '}
+                          <strong className="font-semibold text-stone-800">
+                            {selectedPreset.label}
+                          </strong>
+                        </span>
+                      </div>
+
                       <p className="mt-2 text-[11px] leading-relaxed text-stone-500">
-                        Aşağıdan yalnızca <strong className="font-medium text-stone-700">tek bir seslendirici</strong> seçin.{' '}
-                        İlk 6 ses <span className="font-medium text-stone-800">Gemini 3.1 Studio</span> gerçek insan sesleridir (her biri farklı ses aktörüdür); <span className="font-medium text-indigo-900">ElevenLabs</span> sesleri Gemini kotası değil, aylık ElevenLabs kredisi harcar ve bitiş fısıltısını kendileri yapar; alttaki <span className="font-medium text-amber-900">Kotasız</span> Giuseppe hiç kota harcamaz ve Türkçeyi hafif aksanla okur.
+                        {narratorTab === 'gemini' ? (
+                          <>
+                            <strong className="font-medium text-stone-800">
+                              Gemini Studio
+                            </strong>{' '}
+                            erkek ses aktörleri — her biri farklı tını, hız ve karaktere sahiptir; seçili konunuza uygun sesler işaretlenir.
+                          </>
+                        ) : narratorTab === 'elevenlabs' ? (
+                          <>
+                            <strong className="font-medium text-indigo-900">
+                              ElevenLabs
+                            </strong>{' '}
+                            popüler erkek sesleri — Gemini kotası değil aylık ElevenLabs kredisi harcar ve bitiş fısıltısını doğal yapar.
+                          </>
+                        ) : (
+                          <>
+                            <strong className="font-medium text-emerald-900">
+                              Kotasız Ses
+                            </strong>{' '}
+                            — Hiç kota veya kredi harcamaz; Türkçeyi hafif yabancı aksanla, derin ve tiyatral bir tonla okur.
+                          </>
+                        )}
                       </p>
 
                       {activeVoiceEngineInfo && (
@@ -8453,8 +8664,16 @@ export default function App() {
                         aria-label="Seslendirmeci seçimi"
                         className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2"
                       >
-                        {NARRATOR_PRESETS.map((preset) => {
+                        {NARRATOR_PRESETS.filter(
+                          (preset) =>
+                            getNarratorTabForPreset(preset) === narratorTab,
+                        ).map((preset) => {
                           const active = selectedPreset.id === preset.id;
+                          const matchesCurrentTopic = Boolean(
+                            preset.recommendedTopics?.includes(
+                              selectedMainTopic,
+                            ),
+                          );
                           return (
                             <button
                               key={preset.id}
@@ -8472,7 +8691,7 @@ export default function App() {
                                   clearPendingSceneEditTimers();
                                   setActiveVoiceEngineInfo(null);
                                   if (
-                                    preset.id === 'charon' &&
+                                    preset.id === 'charon_informative' &&
                                     matchesDefaultKintsugiVoiceovers(scenes)
                                   ) {
                                     setSceneAudios(DEFAULT_SCENE_AUDIOS);
@@ -8493,7 +8712,9 @@ export default function App() {
                               className={`flex flex-col rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                                 active
                                   ? 'border-amber-700 bg-amber-50/80 text-stone-950'
-                                  : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
+                                  : matchesCurrentTopic
+                                    ? 'border-amber-300/80 bg-[#FFFDF8] text-stone-800 hover:border-amber-500'
+                                    : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
                               }`}
                             >
                               <div className="flex items-center justify-between gap-2">
@@ -8520,12 +8741,28 @@ export default function App() {
                               <span className="mt-1 text-[11px] leading-relaxed text-stone-500">
                                 {preset.description}
                               </span>
+                              {preset.topicBadge && (
+                                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-stone-200/70 pt-1.5 text-[10px]">
+                                  <span className="text-stone-500">
+                                    Konular:{' '}
+                                    <span className="font-medium text-stone-700">
+                                      {preset.topicBadge}
+                                    </span>
+                                  </span>
+                                  {matchesCurrentTopic && (
+                                    <span className="font-mono font-semibold text-amber-800">
+                                      Seçili konuya uygun
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </button>
                           );
                         })}
                       </div>
 
-                      {/* Custom Voice Recording / Upload & Style Profiling */}
+                      {/* Custom Voice Recording / Upload & Style Profiling (Gemini tab only) */}
+                      {narratorTab === 'gemini' && (
                       <div
                         className={`mt-3 rounded-xl border p-3.5 transition-colors ${
                           customVoicePreset &&
@@ -8623,6 +8860,7 @@ export default function App() {
                           </p>
                         )}
                       </div>
+                      )}
 
                       {/* Final Punchline Quiet Whisper Mode */}
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#B8893A]/40 bg-[#F5F0E6]/70 px-3.5 py-3">
@@ -9374,8 +9612,8 @@ export default function App() {
                         animate={true}
                         className="h-full w-full object-cover object-bottom"
                       />
-                      <div className="pointer-events-none absolute inset-x-0 top-[14%] px-6">
-                        <p className="mx-auto max-w-[20ch] text-center font-display text-lg sm:text-xl leading-snug font-semibold text-[#221F1C] drop-shadow-[0_1px_2px_rgba(245,240,230,0.9)]">
+                      <div className="pointer-events-none absolute inset-x-0 top-[10%] max-h-[26%] overflow-hidden px-6">
+                        <p className="mx-auto max-w-[20ch] line-clamp-3 text-center font-display text-base sm:text-lg leading-snug font-semibold text-[#221F1C] drop-shadow-[0_1px_2px_rgba(245,240,230,0.9)]">
                           {activeStep2Card.scene.voiceover ||
                             activeStep2Card.scene.caption ||
                             topicHooks?.[hookStyle]?.caption ||
@@ -10148,10 +10386,11 @@ export default function App() {
                           activeScene.caption ||
                           ''
                         ).trim();
+                        // Always chunk to 10 words (both paused & playing) so preview matches the exported MP4 and never spills over the visual
                         const subState = getActiveSubtitleState(
                           syncedText,
                           isPlaying ? scenePlaybackProgress : 0,
-                          isPlaying ? 10 : 200,
+                          10,
                           isPlaying && activeAudioTimeline
                             ? {
                                 audioTimeline: activeAudioTimeline,
@@ -10159,113 +10398,119 @@ export default function App() {
                               }
                             : undefined,
                         );
+                        const hasSecondary = Boolean(activeScene.captionSecondary?.trim());
+                        const chunkCharLen = subState.words.join(' ').length;
+                        const isDenseChunk =
+                          chunkCharLen > 48 || hasSecondary || isLongChapter;
                         return (
                           <>
-                            {/* Full wrapped chapter title */}
-                            {shortChapter && (
-                              <div className="pointer-events-none absolute inset-x-0 top-[15%] flex items-center justify-center gap-2 px-5">
-                                {!isLongChapter && (
-                                  <span
-                                    className={`h-px w-3.5 shrink-0 ${
-                                      isDarkFrame
-                                        ? 'bg-[#D6A954]/55'
-                                        : 'bg-[#B8893A]/50'
-                                    }`}
-                                  />
-                                )}
-                                <p
-                                  className={`font-display italic font-medium leading-tight tracking-wide text-center text-balance max-w-[88%] ${
-                                    isLongChapter ? 'text-[11px]' : 'text-[12px]'
-                                  } ${
-                                    isDarkFrame
-                                      ? 'text-[#F5F0E6]/75'
-                                      : 'text-[#3D3832]'
-                                  }`}
-                                >
-                                  {shortChapter}
-                                </p>
-                                {!isLongChapter && (
-                                  <span
-                                    className={`h-px w-3.5 shrink-0 ${
-                                      isDarkFrame
-                                        ? 'bg-[#D6A954]/55'
-                                        : 'bg-[#B8893A]/50'
-                                    }`}
-                                  />
-                                )}
-                              </div>
-                            )}
-
-                            {/* Synced On-Screen Text = Narrator Voiceover with Progressive Matte Antique Gold Highlight */}
+                            {/* Unified upper text zone (14.2%–36.5%): strictly bounded above the 41% visual stage */}
                             <div
-                              key={`${activeScene.id}-${subState.chunkStartIndex}`}
-                              className={`animate-caption-dissolve pointer-events-none absolute inset-x-0 ${
-                                isLongChapter ? 'top-[22%]' : 'top-[20%]'
-                              } px-5 py-3 text-center ${
+                              className={`pointer-events-none absolute inset-x-0 top-[14.2%] max-h-[22.3%] overflow-hidden px-4 pt-1 pb-2 text-center ${
                                 isDarkFrame
-                                  ? 'bg-gradient-to-b from-[#221F1C]/75 via-[#221F1C]/35 to-transparent'
-                                  : 'bg-gradient-to-b from-[#F5F0E6]/85 via-[#F5F0E6]/45 to-transparent'
+                                  ? 'bg-gradient-to-b from-[#141312]/65 via-[#141312]/35 to-transparent'
+                                  : 'bg-gradient-to-b from-[#F5F0E6]/70 via-[#F5F0E6]/35 to-transparent'
                               }`}
                             >
-                              <p
-                                className={`mx-auto max-w-[24ch] font-display leading-snug font-semibold ${
-                                  !isPlaying && subState.words.length > 10
-                                    ? 'text-[15px] sm:text-[16px]'
-                                    : 'text-[17px] sm:text-[18px]'
-                                }`}
-                              >
-                                {subState.words.map((word, wIdx) => {
-                                  const isSpokenActive =
-                                    isPlaying && wIdx === subState.activeWordIndex;
-                                  const isAlreadySpoken =
-                                    isPlaying && wIdx < subState.activeWordIndex;
-                                  const sungColor = isDarkFrame ? '#D6A954' : '#A27529';
-                                  const restColor = isDarkFrame ? '#F5F0E6' : '#221F1C';
-                                  // Karaoke fill: gold flows across the active word's letters
-                                  const t = Math.max(0, Math.min(1, subState.activeWordProgress));
-                                  const eased = t * t * (3 - 2 * t);
-                                  const fillPct = eased * 118;
-                                  const karaokeStyle = isSpokenActive
-                                    ? {
-                                        backgroundImage: `linear-gradient(90deg, ${sungColor} ${fillPct - 18}%, ${restColor} ${fillPct}%)`,
-                                        WebkitBackgroundClip: 'text' as const,
-                                        backgroundClip: 'text' as const,
-                                        color: 'transparent',
-                                      }
-                                    : {color: isAlreadySpoken ? sungColor : restColor};
-                                  return (
-                                    <Fragment
-                                      key={`${subState.chunkStartIndex + wIdx}-${word}`}
-                                    >
-                                      <span
-                                        style={karaokeStyle}
-                                        className={`inline-block ${
-                                          isDarkFrame
-                                            ? 'drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]'
-                                            : 'drop-shadow-[0_1px_2px_rgba(245,240,230,0.9)]'
-                                        }`}
-                                      >
-                                        {word}
-                                      </span>
-                                      {wIdx < subState.words.length - 1 ? ' ' : ''}
-                                    </Fragment>
-                                  );
-                                })}
-                              </p>
+                              {shortChapter && (
+                                <div className="mb-2 flex items-center justify-center gap-2 px-1">
+                                  {!isLongChapter && (
+                                    <span
+                                      className={`h-px w-3.5 shrink-0 ${
+                                        isDarkFrame
+                                          ? 'bg-[#D6A954]/55'
+                                          : 'bg-[#B8893A]/50'
+                                      }`}
+                                    />
+                                  )}
+                                  <p
+                                    className={`font-display italic font-medium leading-tight tracking-wide text-center text-balance line-clamp-2 max-w-[88%] ${
+                                      isLongChapter ? 'text-[10.5px]' : 'text-[11.5px]'
+                                    } ${
+                                      isDarkFrame
+                                        ? 'text-[#F5F0E6]/75'
+                                        : 'text-[#3D3832]'
+                                    }`}
+                                  >
+                                    {shortChapter}
+                                  </p>
+                                  {!isLongChapter && (
+                                    <span
+                                      className={`h-px w-3.5 shrink-0 ${
+                                        isDarkFrame
+                                          ? 'bg-[#D6A954]/55'
+                                          : 'bg-[#B8893A]/50'
+                                      }`}
+                                    />
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Synced On-Screen Text = Narrator Voiceover with Progressive Matte Antique Gold Highlight */}
                               <div
-                                className={`mx-auto mt-2 h-0.5 rounded-full transition-all duration-300 ${
-                                  isPlaying ? 'w-16 opacity-95' : 'w-10 opacity-70'
-                                } bg-[#B8893A]`}
-                              />
-                              {activeScene.captionSecondary && (
+                                key={`${activeScene.id}-${subState.chunkStartIndex}`}
+                                className="animate-caption-dissolve"
+                              >
                                 <p
-                                  className={`mt-2 text-xs leading-snug font-medium ${
-                                    isDarkFrame ? 'text-[#F5F0E6]/80' : 'text-[#3D3832]'
+                                  className={`mx-auto max-w-[24ch] font-display leading-snug font-semibold line-clamp-3 ${
+                                    isDenseChunk
+                                      ? 'text-[14px] sm:text-[15px]'
+                                      : 'text-[16px] sm:text-[17px]'
                                   }`}
                                 >
-                                  {activeScene.captionSecondary}
+                                  {subState.words.map((word, wIdx) => {
+                                    const isSpokenActive =
+                                      isPlaying && wIdx === subState.activeWordIndex;
+                                    const isAlreadySpoken =
+                                      isPlaying && wIdx < subState.activeWordIndex;
+                                    const sungColor = isDarkFrame ? '#D6A954' : '#A27529';
+                                    const restColor = isDarkFrame ? '#F5F0E6' : '#221F1C';
+                                    // Karaoke fill: gold flows across the active word's letters
+                                    const t = Math.max(0, Math.min(1, subState.activeWordProgress));
+                                    const eased = t * t * (3 - 2 * t);
+                                    const fillPct = eased * 118;
+                                    const karaokeStyle = isSpokenActive
+                                      ? {
+                                          backgroundImage: `linear-gradient(90deg, ${sungColor} ${fillPct - 18}%, ${restColor} ${fillPct}%)`,
+                                          WebkitBackgroundClip: 'text' as const,
+                                          backgroundClip: 'text' as const,
+                                          color: 'transparent',
+                                        }
+                                      : {color: isAlreadySpoken ? sungColor : restColor};
+                                    return (
+                                      <Fragment
+                                        key={`${subState.chunkStartIndex + wIdx}-${word}`}
+                                      >
+                                        <span
+                                          style={karaokeStyle}
+                                          className={`inline-block ${
+                                            isDarkFrame
+                                              ? 'drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]'
+                                              : 'drop-shadow-[0_1px_2px_rgba(245,240,230,0.9)]'
+                                          }`}
+                                        >
+                                          {word}
+                                        </span>
+                                        {wIdx < subState.words.length - 1 ? ' ' : ''}
+                                      </Fragment>
+                                    );
+                                  })}
                                 </p>
-                              )}
+                                <div
+                                  className={`mx-auto mt-1.5 h-0.5 rounded-full transition-all duration-300 ${
+                                    isPlaying ? 'w-14 opacity-95' : 'w-10 opacity-70'
+                                  } bg-[#B8893A]`}
+                                />
+                                {hasSecondary && (
+                                  <p
+                                    className={`mt-1.5 line-clamp-2 text-[11px] leading-snug font-medium ${
+                                      isDarkFrame ? 'text-[#F5F0E6]/80' : 'text-[#3D3832]'
+                                    }`}
+                                  >
+                                    {activeScene.captionSecondary}
+                                  </p>
+                                )}
+                              </div>
                             </div>
 
                             {/* @zamansiz.i anchored inside Instagram Reels bottom safe zone */}

@@ -36,6 +36,11 @@ import {
   resolveSyncedSubtitleState,
   type AudioSyncedWordTimeline,
 } from './subtitleTiming';
+import {
+  computeBoundedSubtitleLayout,
+  getTextZoneMaxBottomY,
+  REELS_FRAME_LAYOUT,
+} from './frameLayout';
 
 export interface ExportSceneInput {
   id: number;
@@ -1040,7 +1045,7 @@ export async function exportVerticalMp4Video(
         const drawW = width * scale;
         const drawH = height * scale;
         const offsetX = (width - drawW) / 2 + panX;
-        const offsetY = (height - drawH) / 2 + panY - 36;
+        const offsetY = (height - drawH) / 2 + panY + 12;
         targetCtx.drawImage(img, offsetX, offsetY, drawW, drawH);
 
         drawWatercolorGlow(
@@ -1129,26 +1134,104 @@ export async function exportVerticalMp4Video(
             )
           : segmentProgress;
 
-        // Soft top readability scrim (aligned to Instagram Reels top safe zone)
-        const topScrim = canvasCtx.createLinearGradient(0, 140, 0, 560);
-        topScrim.addColorStop(0, 'rgba(0,0,0,0)');
-        topScrim.addColorStop(
-          0.22,
-          isDarkTheme ? 'rgba(20, 19, 18, 0.72)' : 'rgba(245, 240, 230, 0.84)',
-        );
-        topScrim.addColorStop(
-          0.75,
-          isDarkTheme ? 'rgba(20, 19, 18, 0.44)' : 'rgba(245, 240, 230, 0.50)',
-        );
-        topScrim.addColorStop(1, 'rgba(0,0,0,0)');
-        canvasCtx.fillStyle = topScrim;
-        canvasCtx.fillRect(0, 140, width, 420);
-
+        const textZoneTopY = Math.round(height * REELS_FRAME_LAYOUT.TEXT_ZONE_TOP_RATIO);
+        const textMaxBottomY = getTextZoneMaxBottomY(height);
         const shortChapter = videoTitle.split(':')[0].trim();
-        let chapterBottomY = 232;
+        const syncedNarrationText =
+          (scene.voiceover && scene.voiceover.trim()) || scene.caption;
+        const sceneWordTimeline = sceneWordTimings[segment.sceneIndex] ?? null;
+        const audioElapsedSec = sceneAudioBuf
+          ? Math.max(0, segmentElapsedSec - 0.25)
+          : undefined;
+        const secondaryText = scene.captionSecondary?.trim() || '';
+
+        // Pre-measure chapter & active subtitle chunk so scrim and font size stay strictly inside the text zone
+        let chapterLines: WrappedWordLine[] = [];
+        let chapterFontPx = 20;
+        let chapterLineH = 26;
+        let chapterStartY = textZoneTopY + 6;
+        let chapterBottomY = textZoneTopY + 32;
+
         if (shortChapter) {
           canvasCtx.save();
-          const chapterFontPx = shortChapter.length > 28 ? 18 : 20;
+          chapterFontPx = shortChapter.length > 28 ? 18 : 20;
+          chapterLineH = chapterFontPx + 6;
+          canvasCtx.font = `italic 500 ${chapterFontPx}px "Fraunces", Georgia, serif`;
+          chapterLines = wrapWordsIntoLines(
+            canvasCtx,
+            shortChapter,
+            width - 140,
+          ).slice(0, 2);
+          chapterStartY =
+            chapterLines.length > 1 ? textZoneTopY + 2 : textZoneTopY + 8;
+          chapterBottomY = chapterStartY + chapterLines.length * chapterLineH;
+          canvasCtx.restore();
+        }
+
+        const headlineY = Math.max(textZoneTopY + 50, chapterBottomY + 18);
+        const activeChunk = getActiveSubtitleState(
+          syncedNarrationText.trim(),
+          speechProgress,
+          10,
+          {audioTimeline: sceneWordTimeline, audioElapsedSec},
+        );
+        const activeChunkText = activeChunk.words.join(' ');
+        const subtitleMaxWidth = width - 128;
+        const secondaryMaxWidth = width - 144;
+
+        const fittedLayout = computeBoundedSubtitleLayout({
+          startY: headlineY,
+          maxBottomY: textMaxBottomY,
+          hasSecondary: Boolean(secondaryText),
+          measureMainLineCount: (fontPx) => {
+            if (!activeChunkText) return 1;
+            canvasCtx.save();
+            canvasCtx.font = `700 ${fontPx}px "Fraunces", Georgia, serif`;
+            const count = wrapWordsIntoLines(
+              canvasCtx,
+              activeChunkText,
+              subtitleMaxWidth,
+            ).length;
+            canvasCtx.restore();
+            return count;
+          },
+          measureSecondaryLineCount: (fontPx) => {
+            if (!secondaryText) return 0;
+            canvasCtx.save();
+            canvasCtx.font = `500 ${fontPx}px "Plus Jakarta Sans", sans-serif`;
+            const count = wrapWordsIntoLines(
+              canvasCtx,
+              secondaryText,
+              secondaryMaxWidth,
+            ).length;
+            canvasCtx.restore();
+            return count;
+          },
+        });
+
+        // Soft top readability scrim using theme-matched transparent endpoints (prevents dark gray gradient bands)
+        const scrimRgb = isDarkTheme ? '20, 19, 18' : '245, 240, 230';
+        const scrimTopY = Math.max(148, textZoneTopY - 34);
+        const scrimBottomY = Math.min(
+          textMaxBottomY + 28,
+          Math.max(headlineY + 96, fittedLayout.bottomY + 24),
+        );
+        const topScrim = canvasCtx.createLinearGradient(0, scrimTopY, 0, scrimBottomY);
+        topScrim.addColorStop(0, `rgba(${scrimRgb}, 0)`);
+        topScrim.addColorStop(
+          0.22,
+          `rgba(${scrimRgb}, ${isDarkTheme ? 0.68 : 0.72})`,
+        );
+        topScrim.addColorStop(
+          0.74,
+          `rgba(${scrimRgb}, ${isDarkTheme ? 0.42 : 0.44})`,
+        );
+        topScrim.addColorStop(1, `rgba(${scrimRgb}, 0)`);
+        canvasCtx.fillStyle = topScrim;
+        canvasCtx.fillRect(0, scrimTopY, width, scrimBottomY - scrimTopY);
+
+        if (shortChapter && chapterLines.length > 0) {
+          canvasCtx.save();
           canvasCtx.font = `italic 500 ${chapterFontPx}px "Fraunces", Georgia, serif`;
           canvasCtx.textBaseline = 'top';
           canvasCtx.textAlign = 'center';
@@ -1157,14 +1240,6 @@ export async function exportVerticalMp4Video(
           canvasCtx.fillStyle = isDarkTheme
             ? 'rgba(245, 240, 230, 0.72)'
             : '#3D3832';
-
-          const chapterLines = wrapWordsIntoLines(
-            canvasCtx,
-            shortChapter,
-            width - 140,
-          ).slice(0, 2);
-          const chapterLineH = chapterFontPx + 7;
-          const chapterStartY = chapterLines.length > 1 ? 188 : 198;
 
           chapterLines.forEach((ln, idx) => {
             canvasCtx.fillText(
@@ -1191,50 +1266,45 @@ export async function exportVerticalMp4Video(
             canvasCtx.stroke();
           }
 
-          chapterBottomY = chapterStartY + chapterLines.length * chapterLineH;
           canvasCtx.restore();
         }
 
-        const syncedNarrationText =
-          (scene.voiceover && scene.voiceover.trim()) || scene.caption;
-        const sceneWordTimeline = sceneWordTimings[segment.sceneIndex] ?? null;
-        const audioElapsedSec = sceneAudioBuf
-          ? Math.max(0, segmentElapsedSec - 0.25)
-          : undefined;
-        const headlineY = Math.max(254, chapterBottomY + 22);
         const usedH = drawSyncedGoldSubtitleBlock({
           ctx: canvasCtx,
           text: syncedNarrationText,
           centerX: width / 2,
           startY: headlineY,
-          maxWidth: width - 128,
-          lineHeight: 50,
-          font: '700 38px "Fraunces", Georgia, serif',
+          maxWidth: subtitleMaxWidth,
+          lineHeight: fittedLayout.lineHeight,
+          font: `700 ${fittedLayout.fontPx}px "Fraunces", Georgia, serif`,
           speechProgress,
           audioElapsedSec,
           audioTimeline: sceneWordTimeline,
           sceneElapsed: segmentElapsedSec,
           isDarkBg: isDarkTheme,
-          maxLines: 3,
+          maxLines: fittedLayout.maxMainLines,
         });
 
-        if (scene.captionSecondary?.trim()) {
+        if (secondaryText && fittedLayout.maxSecondaryLines > 0) {
           canvasCtx.save();
-          canvasCtx.font = '500 22px "Plus Jakarta Sans", sans-serif';
+          canvasCtx.font = `500 ${fittedLayout.secondaryFontPx}px "Plus Jakarta Sans", sans-serif`;
           canvasCtx.fillStyle = isDarkTheme ? '#D6D3D1' : '#3D3832';
           canvasCtx.textAlign = 'center';
           canvasCtx.textBaseline = 'top';
           const secLines = wrapWordsIntoLines(
             canvasCtx,
-            scene.captionSecondary.trim(),
-            width - 144,
-          ).slice(0, 2);
+            secondaryText,
+            secondaryMaxWidth,
+          ).slice(0, fittedLayout.maxSecondaryLines);
           secLines.forEach((ln, idx) => {
-            canvasCtx.fillText(
-              ln.words.join(' '),
-              width / 2,
-              headlineY + usedH + 8 + idx * 30,
-            );
+            const lineY =
+              headlineY +
+              usedH +
+              fittedLayout.secondaryGapPx +
+              idx * fittedLayout.secondaryLineHeight;
+            if (lineY + fittedLayout.secondaryFontPx <= textMaxBottomY + 2) {
+              canvasCtx.fillText(ln.words.join(' '), width / 2, lineY);
+            }
           });
           canvasCtx.restore();
         }
@@ -1250,7 +1320,11 @@ export async function exportVerticalMp4Video(
         canvasCtx.shadowBlur = 6;
         canvasCtx.textAlign = 'center';
         canvasCtx.textBaseline = 'middle';
-        canvasCtx.fillText(brandHandle.toLowerCase(), width / 2, 1044);
+        canvasCtx.fillText(
+          brandHandle.toLowerCase(),
+          width / 2,
+          Math.round(height * REELS_FRAME_LAYOUT.BRAND_HANDLE_Y_RATIO),
+        );
         canvasCtx.restore();
       }
     };

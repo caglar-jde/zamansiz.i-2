@@ -83,6 +83,7 @@ import {
   ELEVENLABS_VOICE_SETTINGS,
   buildElevenLabsSceneText,
   describeElevenLabsError,
+  normalizeElevenLabsApiKey,
   resolveElevenLabsLanguageCode,
   resolveElevenLabsVoice,
 } from './src/utils/elevenLabsTts.ts';
@@ -2089,7 +2090,7 @@ async function startServer() {
   }
 
   // ---- ElevenLabs (paid credits; never falls back to another engine) ----
-  const getElevenLabsKey = () => String(process.env.ELEVENLABS_API_KEY ?? '').trim();
+  const getElevenLabsKey = () => normalizeElevenLabsApiKey(process.env.ELEVENLABS_API_KEY);
   let elevenLabsStatusCache: {at: number; value: ElevenLabsStatus} | null = null;
   interface ElevenLabsStatus {
     configured: boolean;

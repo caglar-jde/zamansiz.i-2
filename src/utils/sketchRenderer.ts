@@ -6,6 +6,7 @@
 
 import type {SceneMood, SceneSetting} from './sceneVisuals';
 import type {FaceParams} from './characterEmotion';
+import {getVisualZoneMinTopY, REELS_FRAME_LAYOUT} from './frameLayout';
 
 /**
  * Feeling of the hero for the frame being drawn (set by drawAnimatedSketchScene).
@@ -755,12 +756,14 @@ export function drawAmbientParticles(
   for (let i = 0; i < count; i++) {
     const seed = (i + 1) * 73.13;
     const baseX = ((Math.sin(seed * 1.7) * 0.5 + 0.5) * 0.86 + 0.07) * width;
-    const baseY = ((Math.cos(seed * 2.3) * 0.5 + 0.5) * 0.74 + 0.16) * height;
+    const minParticleY = height * REELS_FRAME_LAYOUT.VISUAL_ZONE_MIN_TOP_RATIO;
+    const bandHeight = height * 0.46;
+    const baseY = minParticleY + (Math.cos(seed * 2.3) * 0.5 + 0.5) * bandHeight;
     const driftX = Math.sin(timeSec * (0.45 + (i % 4) * 0.12) + seed) * 16;
-    const driftY = -((timeSec * (13 + (i % 5) * 3.5) + seed * 10) % (height * 0.35));
+    const driftY = -((timeSec * (13 + (i % 5) * 3.5) + seed * 10) % (bandHeight * 0.72));
     const px = baseX + driftX;
     let py = baseY + driftY;
-    if (py < height * 0.16) py += height * 0.68;
+    if (py < minParticleY) py += bandHeight;
 
     const pulse = 0.4 + 0.6 * Math.sin(timeSec * 1.9 + seed);
     const radius = (1.3 + (i % 3) * 0.85) * (width / 720);
@@ -1437,10 +1440,11 @@ function drawSymbolicProp(
     ctx.ellipse(x + swing, y + 4, 3.6, 6.2 + Math.sin(timeSec * 5) * 1.2, 0, 0, Math.PI * 2);
     ctx.fill();
   } else if (prop === 'sun_leaves') {
-    sketchCircle(ctx, x + 64, y - 165, 22, rand, strokeRgb, 1.7);
+    // Keep sun motif compact above hand so even upright/looking-up poses stay cleanly below subtitles
+    sketchCircle(ctx, x + 52, y - 78, 18, rand, strokeRgb, 1.7);
     for (let i = 0; i < 5; i++) {
-      const sway = Math.sin(timeSec * 1.7 + i) * 5;
-      sketchLine(ctx, x + 38 + i * 13, y - 135, x - 10 + i * 20 + sway, y - 68, rand, false, strokeRgb, 1.5);
+      const sway = Math.sin(timeSec * 1.7 + i) * 4;
+      sketchLine(ctx, x + 30 + i * 11, y - 54, x - 6 + i * 16 + sway, y - 14, rand, false, strokeRgb, 1.5);
     }
   } else if (prop === 'hourglass') {
     ctx.fillStyle = fillBg;
@@ -1929,50 +1933,59 @@ function drawDynamicSettingBackdrop(
 ) {
   ctx.save();
   const pulse = 1 + 0.06 * Math.sin(timeSec * 1.4);
+  const visualTopY = getVisualZoneMinTopY(height);
+  const washTopY = Math.max(visualTopY - 28 * scaleFactor, height * 0.388);
 
-  // Subtle atmospheric upper tint unique to each setting so thumbnails read distinctly at a glance
+  // Subtle atmospheric wash fading smoothly from alpha 0 below the text zone (zero hard horizontal seams)
   if (setting === 'city_dusk') {
-    const duskGrad = ctx.createLinearGradient(0, height * 0.2, 0, groundY);
-    duskGrad.addColorStop(0, 'rgba(30, 41, 59, 0.14)');
-    duskGrad.addColorStop(0.65, hexToRgba(accentHex, 0.11));
+    const duskGrad = ctx.createLinearGradient(0, washTopY, 0, groundY);
+    duskGrad.addColorStop(0, 'rgba(30, 41, 59, 0)');
+    duskGrad.addColorStop(0.28, 'rgba(30, 41, 59, 0.13)');
+    duskGrad.addColorStop(0.72, hexToRgba(accentHex, 0.1));
     duskGrad.addColorStop(1, 'rgba(24, 24, 27, 0.06)');
     ctx.fillStyle = duskGrad;
-    ctx.fillRect(0, height * 0.2, width, groundY - height * 0.2);
+    ctx.fillRect(0, washTopY, width, groundY - washTopY);
   } else if (setting === 'quiet_water') {
-    const lakeTint = ctx.createLinearGradient(0, height * 0.34, 0, height);
-    lakeTint.addColorStop(0, 'rgba(51, 65, 85, 0.03)');
-    lakeTint.addColorStop(0.55, 'rgba(51, 65, 85, 0.15)');
+    const lakeTopY = Math.max(visualTopY, height * 0.415);
+    const lakeTint = ctx.createLinearGradient(0, lakeTopY, 0, height);
+    lakeTint.addColorStop(0, 'rgba(51, 65, 85, 0)');
+    lakeTint.addColorStop(0.22, 'rgba(51, 65, 85, 0.05)');
+    lakeTint.addColorStop(0.62, 'rgba(51, 65, 85, 0.15)');
     lakeTint.addColorStop(1, 'rgba(30, 41, 59, 0.22)');
     ctx.fillStyle = lakeTint;
-    ctx.fillRect(0, height * 0.34, width, height - height * 0.34);
+    ctx.fillRect(0, lakeTopY, width, height - lakeTopY);
   } else if (setting === 'misty_forest') {
-    const mistGrad = ctx.createLinearGradient(0, height * 0.25, 0, groundY);
-    mistGrad.addColorStop(0, 'rgba(45, 74, 62, 0.11)');
+    const mistGrad = ctx.createLinearGradient(0, washTopY, 0, groundY);
+    mistGrad.addColorStop(0, 'rgba(45, 74, 62, 0)');
+    mistGrad.addColorStop(0.32, 'rgba(45, 74, 62, 0.11)');
     mistGrad.addColorStop(1, 'rgba(244, 237, 224, 0.02)');
     ctx.fillStyle = mistGrad;
-    ctx.fillRect(0, height * 0.25, width, groundY - height * 0.25);
+    ctx.fillRect(0, washTopY, width, groundY - washTopY);
   } else if (setting === 'tea_room') {
-    const warmWash = ctx.createLinearGradient(0, height * 0.3, 0, groundY);
-    warmWash.addColorStop(0, hexToRgba(accentHex, 0.12));
+    const warmWash = ctx.createLinearGradient(0, washTopY, 0, groundY);
+    warmWash.addColorStop(0, hexToRgba(accentHex, 0));
+    warmWash.addColorStop(0.28, hexToRgba(accentHex, 0.11));
     warmWash.addColorStop(1, 'rgba(180, 120, 60, 0.07)');
     ctx.fillStyle = warmWash;
-    ctx.fillRect(0, height * 0.3, width, groundY - height * 0.3);
+    ctx.fillRect(0, washTopY, width, groundY - washTopY);
   } else if (setting === 'mountain_path') {
-    const dawnGrad = ctx.createLinearGradient(0, height * 0.28, 0, groundY);
-    dawnGrad.addColorStop(0, hexToRgba(accentHex, 0.16));
+    const dawnGrad = ctx.createLinearGradient(0, washTopY, 0, groundY);
+    dawnGrad.addColorStop(0, hexToRgba(accentHex, 0));
+    dawnGrad.addColorStop(0.32, hexToRgba(accentHex, 0.14));
     dawnGrad.addColorStop(1, 'rgba(244, 237, 224, 0)');
     ctx.fillStyle = dawnGrad;
-    ctx.fillRect(0, height * 0.28, width, groundY - height * 0.28);
+    ctx.fillRect(0, washTopY, width, groundY - washTopY);
   }
 
   if (mood === 'luminous') {
-    const shaft = ctx.createLinearGradient(width * 0.72, 0, width * 0.48, groundY);
-    shaft.addColorStop(0, hexToRgba(accentHex, 0.22 * pulse));
+    const shaft = ctx.createLinearGradient(width * 0.72, washTopY, width * 0.48, groundY);
+    shaft.addColorStop(0, hexToRgba(accentHex, 0));
+    shaft.addColorStop(0.24, hexToRgba(accentHex, 0.18 * pulse));
     shaft.addColorStop(1, 'rgba(244, 237, 224, 0)');
     ctx.fillStyle = shaft;
     ctx.beginPath();
-    ctx.moveTo(width * 0.5, 0);
-    ctx.lineTo(width * 0.9, 0);
+    ctx.moveTo(width * 0.5, washTopY);
+    ctx.lineTo(width * 0.9, washTopY);
     ctx.lineTo(width * 0.68, groundY);
     ctx.lineTo(width * 0.28, groundY);
     ctx.closePath();
@@ -1993,18 +2006,18 @@ function drawDynamicSettingBackdrop(
   }
 
   if (setting === 'minimal_paper') {
-    // Editorial archival frame + warm sunlit focal circle behind character
+    // Editorial archival frame + warm sunlit focal circle strictly below upper text zone
     drawWatercolorGlow(
       ctx,
       width * 0.5,
       groundY - 125 * scaleFactor,
-      190 * scaleFactor * pulse,
+      180 * scaleFactor * pulse,
       hexToRgba(accentHex, 0.22),
     );
     ctx.strokeStyle = 'rgba(24, 24, 27, 0.16)';
     ctx.lineWidth = 1.4 * scaleFactor;
     const padX = width * 0.1;
-    const padTop = height * 0.36;
+    const padTop = Math.max(height * 0.415, visualTopY);
     ctx.strokeRect(padX, padTop, width - padX * 2, groundY - padTop + 18 * scaleFactor);
     // Delicate sun-arc inside frame
     ctx.strokeStyle = hexToRgba(accentHex, 0.42);
@@ -2013,8 +2026,8 @@ function drawDynamicSettingBackdrop(
     ctx.arc(width * 0.5, groundY - 120 * scaleFactor, 96 * scaleFactor, Math.PI * 1.08, Math.PI * 1.92);
     ctx.stroke();
   } else if (setting === 'tea_room') {
-    // Shoji lattice screens left & right + hanging paper lantern + warm tatami room
-    const screenTop = height * 0.35;
+    // Shoji lattice screens left & right + hanging paper lantern strictly below upper text zone
+    const screenTop = Math.max(height * 0.42, visualTopY);
     const screenH = groundY - screenTop;
     const panelW = width * 0.22;
 
@@ -2046,19 +2059,27 @@ function drawDynamicSettingBackdrop(
       }
     }
 
-    // Hanging warm paper lantern
+    // Subtle wooden lintel beam connecting the shoji screens
+    ctx.strokeStyle = 'rgba(28, 25, 23, 0.28)';
+    ctx.lineWidth = 2.0 * scaleFactor;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.06, screenTop);
+    ctx.lineTo(width * 0.94, screenTop);
+    ctx.stroke();
+
+    // Hanging warm paper lantern anchored from the lintel beam
     const lanX = width * 0.5;
-    const lanY = height * 0.43;
-    drawWatercolorGlow(ctx, lanX, lanY, 130 * scaleFactor * pulse, hexToRgba(accentHex, 0.28));
+    const lanY = Math.max(height * 0.485, screenTop + 76 * scaleFactor);
+    drawWatercolorGlow(ctx, lanX, lanY, 92 * scaleFactor * pulse, hexToRgba(accentHex, 0.26));
     ctx.strokeStyle = 'rgba(28, 25, 23, 0.45)';
     ctx.lineWidth = 1.6 * scaleFactor;
     ctx.beginPath();
-    ctx.moveTo(lanX, height * 0.3);
+    ctx.moveTo(lanX, screenTop);
     ctx.lineTo(lanX, lanY - 22 * scaleFactor);
     ctx.stroke();
     ctx.fillStyle = hexToRgba(accentHex, 0.32);
     ctx.beginPath();
-    ctx.ellipse(lanX, lanY, 24 * scaleFactor, 30 * scaleFactor, 0, 0, Math.PI * 2);
+    ctx.ellipse(lanX, lanY, 22 * scaleFactor, 28 * scaleFactor, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = 'rgba(28, 25, 23, 0.5)';
     ctx.lineWidth = 1.8 * scaleFactor;
@@ -2073,7 +2094,13 @@ function drawDynamicSettingBackdrop(
     ctx.stroke();
   } else if (setting === 'city_dusk') {
     // Bold urban skyline silhouettes + warm lit apartment windows + vintage curved streetlamp
-    drawWatercolorGlow(ctx, width * 0.76, height * 0.47, 140 * scaleFactor * pulse, hexToRgba(accentHex, 0.28));
+    drawWatercolorGlow(
+      ctx,
+      width * 0.76,
+      Math.max(height * 0.53, visualTopY + 145 * scaleFactor),
+      128 * scaleFactor * pulse,
+      hexToRgba(accentHex, 0.26),
+    );
     const buildings: Array<[number, number, number, number]> = [
       [0.04, 0.13, 185, 4],
       [0.18, 0.11, 255, 5],
@@ -2193,11 +2220,11 @@ function drawDynamicSettingBackdrop(
   } else if (setting === 'mountain_path') {
     // Radiant rising sun + 2 dramatic layered watercolor mountain ranges + sweeping winding path
     const sunX = width * 0.5;
-    const sunY = height * 0.45;
-    drawWatercolorGlow(ctx, sunX, sunY, 175 * scaleFactor * pulse, hexToRgba(accentHex, 0.3));
+    const sunY = Math.max(height * 0.47, visualTopY + 76 * scaleFactor);
+    drawWatercolorGlow(ctx, sunX, sunY, 108 * scaleFactor * pulse, hexToRgba(accentHex, 0.28));
     ctx.fillStyle = hexToRgba(accentHex, 0.35);
     ctx.beginPath();
-    ctx.arc(sunX, sunY, 52 * scaleFactor, 0, Math.PI * 2);
+    ctx.arc(sunX, sunY, 46 * scaleFactor, 0, Math.PI * 2);
     ctx.fill();
 
     // Far peak range
@@ -2240,7 +2267,13 @@ function drawDynamicSettingBackdrop(
     ctx.stroke();
   } else if (setting === 'misty_forest') {
     // Rich ink pine & birch silhouettes + glowing sunbeam + floating horizontal mist bands
-    drawWatercolorGlow(ctx, width * 0.5, height * 0.5, 175 * scaleFactor * pulse, hexToRgba(accentHex, 0.24));
+    drawWatercolorGlow(
+      ctx,
+      width * 0.5,
+      Math.max(height * 0.55, visualTopY + 165 * scaleFactor),
+      150 * scaleFactor * pulse,
+      hexToRgba(accentHex, 0.24),
+    );
     const pines: Array<[number, number, number]> = [
       [0.1, 275, 42],
       [0.21, 215, 34],
@@ -2287,10 +2320,10 @@ function drawDynamicSettingBackdrop(
       ctx.fill();
     }
   } else if (setting === 'arch_study') {
-    // Grand double-lined classical stone archway with sunlit depth & pillar fluting
+    // Grand double-lined classical stone archway strictly below upper text zone
     const archW = width * 0.68;
     const archLeft = (width - archW) / 2;
-    const archTop = height * 0.34;
+    const archTop = Math.max(height * 0.415, visualTopY);
     const archR = archW / 2;
 
     // Warm sunlit glow inside archway
@@ -2305,7 +2338,13 @@ function drawDynamicSettingBackdrop(
     ctx.fill();
     ctx.restore();
 
-    drawWatercolorGlow(ctx, width * 0.5, archTop + archR * 0.72, 170 * scaleFactor * pulse, hexToRgba(accentHex, 0.25));
+    drawWatercolorGlow(
+      ctx,
+      width * 0.5,
+      archTop + archR * 0.92,
+      148 * scaleFactor * pulse,
+      hexToRgba(accentHex, 0.25),
+    );
 
     // Outer & inner architectural arch lines
     ctx.strokeStyle = 'rgba(24, 24, 27, 0.56)';
@@ -2530,9 +2569,9 @@ function drawLinoWoodcutScene(
     ctx.translate(-centerX, -groundY);
   }
 
-  const archCenterY = groundY - 335;
-  const archW = 248;
-  const archTop = groundY - 600;
+  const archW = 222;
+  const archCenterY = groundY - 234;
+  const archTop = archCenterY - archW;
   const archBottom = groundY + 14;
 
   ctx.save();
@@ -2547,21 +2586,21 @@ function drawLinoWoodcutScene(
   ctx.fillStyle = 'rgba(235, 224, 200, 0.48)';
   ctx.fillRect(centerX - archW, archTop, archW * 2, archBottom - archTop);
 
-  const sunY = archCenterY - 20;
+  const sunY = archCenterY - 22;
   const rot = timeSec * 0.08;
   ctx.strokeStyle = 'rgba(28, 25, 23, 0.2)';
   ctx.lineWidth = 1.3;
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2 + rot;
     ctx.beginPath();
-    ctx.moveTo(centerX + Math.cos(a) * 66, sunY + Math.sin(a) * 66);
-    ctx.lineTo(centerX + Math.cos(a) * 300, sunY + Math.sin(a) * 300);
+    ctx.moveTo(centerX + Math.cos(a) * 58, sunY + Math.sin(a) * 58);
+    ctx.lineTo(centerX + Math.cos(a) * 280, sunY + Math.sin(a) * 280);
     ctx.stroke();
   }
 
   ctx.fillStyle = hexToRgba(options.accentHex, 0.78);
   ctx.beginPath();
-  ctx.arc(centerX, sunY, 62 + Math.sin(timeSec * 1.4) * 2.5, 0, Math.PI * 2);
+  ctx.arc(centerX, sunY, 54 + Math.sin(timeSec * 1.4) * 2.5, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.strokeStyle = 'rgba(24, 24, 27, 0.36)';
@@ -2662,13 +2701,13 @@ function drawCinematicHorizonScene(
   }
 
   const horizonY = groundY - 195;
-  const sunY = horizonY - 165 + Math.sin(timeSec * 0.7) * 5;
+  const sunY = horizonY - 138 + Math.sin(timeSec * 0.7) * 5;
 
-  drawWatercolorGlow(ctx, centerX, sunY, 260, options.accentSoft);
+  drawWatercolorGlow(ctx, centerX, sunY, 148, options.accentSoft);
 
   ctx.fillStyle = hexToRgba(options.accentHex, 0.84);
   ctx.beginPath();
-  ctx.arc(centerX, sunY, 72, 0, Math.PI * 2);
+  ctx.arc(centerX, sunY, 66, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = 'rgba(41, 37, 36, 0.14)';
@@ -2707,7 +2746,7 @@ function drawCinematicHorizonScene(
   ctx.lineWidth = 1.8;
   for (let b = 0; b < 3; b++) {
     const bx = centerX - 120 + b * 55 + Math.sin(timeSec * 0.9 + b) * 14;
-    const by = sunY - 55 + b * 22 + Math.cos(timeSec * 1.4 + b) * 5;
+    const by = sunY - 40 + b * 18 + Math.cos(timeSec * 1.4 + b) * 5;
     const flap = Math.sin(timeSec * 5 + b * 2) * 4;
     ctx.beginPath();
     ctx.moveTo(bx - 10, by - flap);
@@ -3025,7 +3064,7 @@ export function drawAnimatedSketchScene(
 
   const scaleFactor = Math.min(width / 720, height / 1280);
   const centerX = width / 2;
-  const groundY = Math.round(height * 0.78);
+  const groundY = Math.round(height * REELS_FRAME_LAYOUT.GROUND_Y_RATIO);
 
   if (density === 'lino_woodcut') {
     drawLinoWoodcutScene(
