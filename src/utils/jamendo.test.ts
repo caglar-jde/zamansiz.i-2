@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  filterAndRankJamendoTracks,
   getJamendoMood,
   isValidJamendoId,
   normalizeJamendoTrack,
   parseCcLicense,
   JAMENDO_THEME_TAGS,
   RECOMMENDED_JAMENDO_MOOD,
+  resolveJamendoSpeedParam,
   resolveJamendoTags,
 } from './jamendo';
 
@@ -19,7 +21,11 @@ const base = {
   audio: 'https://prod-1.storage.jamendo.com/?trackid=1848357&format=mp32',
   audiodownload_allowed: true,
   shareurl: 'https://www.jamendo.com/track/1848357',
-  musicinfo: {tags: {genres: ['darkwave'], instruments: ['synthesizer'], vartags: ['dark']}},
+  musicinfo: {
+    speed: 'low',
+    vocalinstrumental: 'instrumental',
+    tags: {genres: ['darkwave'], instruments: ['synthesizer'], vartags: ['dark', 'melancholic']},
+  },
 };
 
 test('parseCcLicense reads label and permissions', () => {
@@ -42,6 +48,7 @@ test('a CC BY track becomes a proxied app track with a credit line', () => {
   assert.equal(t.proxyUrl, '/api/audio-proxy?jamendo=1848357');
   assert.equal(t.durationLabel, '3:32');
   assert.equal(t.license, 'CC BY 4.0');
+  assert.equal(t.speedLabel, 'Yavaş');
   assert.match(t.attribution, /Gece Treni.*Soğuk Dalga.*CC BY 4\.0/);
 });
 
@@ -62,16 +69,96 @@ test('non-commercial tracks only when allowed', () => {
   assert.equal(normalizeJamendoTrack(nc, {allowNonCommercial: true})?.licenseInfo.commercialOk, false);
 });
 
-test('ids and moods are validated', () => {
+test('ids, moods, and speed params are validated', () => {
   assert.equal(isValidJamendoId('123456'), true);
   assert.equal(isValidJamendoId('../etc'), false);
-  assert.equal(getJamendoMood('postpunk').id, 'postpunk');
-  assert.equal(getJamendoMood('yok').id, 'darkwave');
+  assert.equal(getJamendoMood('strings').id, 'strings');
+  assert.equal(getJamendoMood('yok').id, 'piano');
+  assert.equal(resolveJamendoSpeedParam(RECOMMENDED_JAMENDO_MOOD), 'verylow+low+medium');
+  assert.equal(resolveJamendoSpeedParam('dark_ambient'), 'verylow+low');
 });
 
 test('Önerilen follows the video theme; genre chips keep their own tags', () => {
   assert.deepEqual(resolveJamendoTags(RECOMMENDED_JAMENDO_MOOD, 'stoacilik'), JAMENDO_THEME_TAGS.stoacilik);
   assert.deepEqual(resolveJamendoTags(RECOMMENDED_JAMENDO_MOOD, 'bilinmeyen'), JAMENDO_THEME_TAGS.hayat_dersi);
-  assert.deepEqual(resolveJamendoTags('postpunk', 'stoacilik'), ['postpunk', 'newwave']);
+  assert.deepEqual(resolveJamendoTags('strings', 'stoacilik'), ['cello', 'strings', 'classical', 'emotional']);
   assert.equal(Object.keys(JAMENDO_THEME_TAGS).length, 12);
+});
+
+test('filterAndRankJamendoTracks drops off-concept genres, fast tracks, and vocals, and ranks topic fits highest', () => {
+  const stoicCello = {
+    ...base,
+    id: '2001',
+    name: 'Meditations in Stone',
+    musicinfo: {
+      speed: 'low',
+      vocalinstrumental: 'instrumental',
+      tags: {genres: ['classical'], instruments: ['cello', 'strings'], vartags: ['minimal', 'calm']},
+    },
+  };
+  const softPiano = {
+    ...base,
+    id: '2002',
+    name: 'Quiet Rain',
+    musicinfo: {
+      speed: 'medium',
+      vocalinstrumental: 'instrumental',
+      tags: {genres: ['ambient'], instruments: ['piano'], vartags: ['melancholic']},
+    },
+  };
+  const metalTrack = {
+    ...base,
+    id: '2003',
+    name: 'Iron Thunder',
+    musicinfo: {
+      speed: 'low',
+      vocalinstrumental: 'instrumental',
+      tags: {genres: ['metal', 'classical'], instruments: ['cello'], vartags: ['aggressive']},
+    },
+  };
+  const fastTrack = {
+    ...base,
+    id: '2004',
+    name: 'Running Piano',
+    musicinfo: {
+      speed: 'high',
+      vocalinstrumental: 'instrumental',
+      tags: {genres: ['classical'], instruments: ['piano'], vartags: ['calm']},
+    },
+  };
+  const vocalTrack = {
+    ...base,
+    id: '2005',
+    name: 'Midnight Voice',
+    musicinfo: {
+      speed: 'low',
+      vocalinstrumental: 'vocal',
+      tags: {genres: ['classical'], instruments: ['cello'], vartags: ['melancholic']},
+    },
+  };
+  const partyTitle = {
+    ...base,
+    id: '2006',
+    name: 'Happy Corporate Party',
+    musicinfo: {
+      speed: 'low',
+      vocalinstrumental: 'instrumental',
+      tags: {genres: ['classical'], instruments: ['piano'], vartags: ['calm']},
+    },
+  };
+
+  const results = filterAndRankJamendoTracks(
+    [softPiano, metalTrack, fastTrack, vocalTrack, partyTitle, stoicCello],
+    {
+      allowNonCommercial: false,
+      instrumentalOnly: true,
+      targetTags: JAMENDO_THEME_TAGS.stoacilik,
+      isCustomQuery: false,
+    },
+  );
+
+  assert.deepEqual(
+    results.map((r) => r.jamendoId),
+    ['2001', '2002'],
+  );
 });

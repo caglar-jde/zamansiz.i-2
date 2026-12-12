@@ -33,6 +33,8 @@ import {
   type RawIncompetechPiece,
 } from './src/utils/onlineMusicCatalog.ts';
 import {
+  filterAndRankJamendoTracks,
+  resolveJamendoSpeedParam,
   resolveJamendoTags,
   isValidJamendoId,
   normalizeJamendoTrack,
@@ -2825,15 +2827,22 @@ async function startServer() {
     }
     try {
       const q = typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
-      // 'onerilen' follows the video's colour theme (?theme=), other chips are fixed genres
-      const moodTags = resolveJamendoTags(
-        typeof req.query.mood === 'string' ? req.query.mood : undefined,
-        req.query.theme,
-      );
+      const moodId = typeof req.query.mood === 'string' ? req.query.mood : undefined;
+      // 'onerilen' follows the video's colour theme (?theme=), other chips are curated contemplative moods
+      const moodTags = resolveJamendoTags(moodId, req.query.theme);
+      const speedParam = resolveJamendoSpeedParam(moodId);
       const instrumental = req.query.instrumental !== '0';
       const allowNonCommercial = req.query.nc === '1';
       const page = Math.max(0, Math.min(20, Number(req.query.page) || 0));
-      const cacheKey = JSON.stringify([q, q ? '' : moodTags.join(' '), instrumental, allowNonCommercial, page]);
+      const cacheKey = JSON.stringify([
+        'v2',
+        q,
+        q ? '' : moodTags.join(' '),
+        q ? '' : speedParam,
+        instrumental,
+        allowNonCommercial,
+        page,
+      ]);
 
       const hit = jamendoSearchCache.get(cacheKey);
       if (hit && hit.expiresAt > Date.now()) {
@@ -2846,17 +2855,39 @@ async function startServer() {
         offset: String(page * 200),
         groupby: 'artist_id',
         boost: 'popularity_total',
-        durationbetween: '45_420',
+        durationbetween: '60_360',
       };
-      if (q) params.search = q;
-      else params.fuzzytags = moodTags.join(' ');
+      if (q) {
+        params.search = q;
+      } else {
+        params.fuzzytags = moodTags.join(' ');
+        params.speed = speedParam;
+      }
       if (instrumental) params.vocalinstrumental = 'instrumental';
 
       const raw = await fetchJamendoTracks(params);
-      const tracks = raw
-        .map((r) => normalizeJamendoTrack(r, {allowNonCommercial}))
-        .filter((t): t is JamendoTrack => t !== null)
-        .slice(0, 24);
+      let tracks = filterAndRankJamendoTracks(raw, {
+        allowNonCommercial,
+        instrumentalOnly: instrumental,
+        targetTags: moodTags,
+        isCustomQuery: Boolean(q),
+        limit: 18,
+      });
+
+      // Fallback for niche tags if speed filter returned very few results: retry once without API speed filter while still enforcing concept filter
+      if (!q && tracks.length < 4 && params.speed) {
+        const broaderParams = {...params};
+        delete broaderParams.speed;
+        const broaderRaw = await fetchJamendoTracks(broaderParams);
+        tracks = filterAndRankJamendoTracks(broaderRaw, {
+          allowNonCommercial,
+          instrumentalOnly: instrumental,
+          targetTags: moodTags,
+          isCustomQuery: false,
+          limit: 18,
+        });
+      }
+
       jamendoSearchCache.set(cacheKey, {expiresAt: Date.now() + JAMENDO_SEARCH_TTL_MS, tracks});
       res.json({configured: true, tracks, fromCache: false});
     } catch (error) {

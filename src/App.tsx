@@ -7,9 +7,12 @@ import {Fragment, useCallback, useEffect, useMemo, useRef, useState} from 'react
 import {
   Archive,
   ArrowRight,
+  Bookmark,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   Eye,
@@ -154,6 +157,17 @@ import {
   type OnlineMusicCategory,
   type OnlineMusicTrack,
 } from './utils/onlineMusicCatalog';
+import {
+  buildSignatureEntryFromSynth,
+  buildSignatureEntryFromTrack,
+  clearSignatureMusicForTopic,
+  isTrackPinnedForTopic,
+  loadTopicSignatureMusicStore,
+  saveTopicSignatureMusicStore,
+  setSignatureMusicForTopic,
+  type TopicSignatureMusicEntry,
+  type TopicSignatureMusicStore,
+} from './utils/topicSignatureMusic';
 import {
   DEFAULT_JAMENDO_MOOD,
   JAMENDO_MOODS,
@@ -1567,6 +1581,13 @@ export default function App() {
     useState<number>(1443);
   const [isLoadingOnlineMusic, setIsLoadingOnlineMusic] =
     useState<boolean>(false);
+  const [showOnlineMusicCatalog, setShowOnlineMusicCatalog] =
+    useState<boolean>(false);
+  const [showAllTopicSignatures, setShowAllTopicSignatures] =
+    useState<boolean>(false);
+  const [topicSignatureMusic, setTopicSignatureMusic] =
+    useState<TopicSignatureMusicStore>(() => loadTopicSignatureMusicStore());
+  const prevMusicCategoryRef = useRef<ThemeCategory | null>(null);
   const [selectedOnlineTrack, setSelectedOnlineTrack] =
     useState<OnlineMusicTrack | null>(null);
   // Jamendo: modern independent Creative Commons music (needs JAMENDO_CLIENT_ID on the server)
@@ -4435,6 +4456,97 @@ export default function App() {
     );
   };
 
+  const applyTopicSignatureEntry = useCallback(
+    (entry: TopicSignatureMusicEntry, autoPlay = false) => {
+      if (entry.source === 'synth' && entry.genre) {
+        setDetectedMusicPeakSec(null);
+        setSelectedOnlineTrack(null);
+        setCustomMusicTrack(null);
+        setMusicClipStartSec(null);
+        setMusicEnabled(true);
+        setMusicGenre(entry.genre);
+        setSynthBpm(getDefaultBpmForGenre(entry.genre));
+        setIncludeDrums(
+          entry.genre !== 'ambient_pad' &&
+            entry.genre !== 'cello_drone' &&
+            entry.genre !== 'rain_piano' &&
+            entry.genre !== 'fireplace_strings',
+        );
+      } else if (entry.track) {
+        setCustomMusicTrack(null);
+        setSelectedOnlineTrack(entry.track);
+        setMusicClipStartSec(entry.clipStartSec ?? null);
+        setMusicEnabled(true);
+      }
+      if (autoPlay) {
+        ensureAudioContext();
+        stopTonePreview();
+        setMusicPreviewPlaying(true);
+      }
+    },
+    [ensureAudioContext, stopTonePreview],
+  );
+
+  // Persist per-topic signature music selections in localStorage
+  useEffect(() => {
+    saveTopicSignatureMusicStore(topicSignatureMusic);
+  }, [topicSignatureMusic]);
+
+  // When topic changes (and auto-apply is enabled), load that topic's pinned signature music automatically
+  useEffect(() => {
+    const prev = prevMusicCategoryRef.current;
+    prevMusicCategoryRef.current = category;
+    if (!topicSignatureMusic.autoApplyOnTopicChange) return;
+    const pinned = topicSignatureMusic.byTopic[category];
+    if (!pinned) return;
+    // Apply on explicit topic switch, or on initial load when no external track is active yet
+    if (prev !== null && prev !== category) {
+      applyTopicSignatureEntry(pinned, false);
+    } else if (prev === null && !selectedOnlineTrack && !customMusicTrack) {
+      applyTopicSignatureEntry(pinned, false);
+    }
+  }, [
+    category,
+    topicSignatureMusic.autoApplyOnTopicChange,
+    topicSignatureMusic.byTopic,
+    applyTopicSignatureEntry,
+    selectedOnlineTrack,
+    customMusicTrack,
+  ]);
+
+  const handlePinTrackForCurrentTopic = (track: OnlineMusicTrack) => {
+    const clipStart =
+      selectedOnlineTrack?.id === track.id ? musicClipStartSec : null;
+    const entry = buildSignatureEntryFromTrack({
+      topic: category,
+      track,
+      clipStartSec: clipStart,
+    });
+    setTopicSignatureMusic((prev) => setSignatureMusicForTopic(prev, entry));
+    handleSelectOnlineTrack(track);
+  };
+
+  const handlePinSynthForCurrentTopic = (
+    genre: MusicGenre,
+    label: string,
+    artistOrStyle: string,
+  ) => {
+    const entry = buildSignatureEntryFromSynth({
+      topic: category,
+      genre,
+      label,
+      artistOrStyle,
+    });
+    setTopicSignatureMusic((prev) => setSignatureMusicForTopic(prev, entry));
+    handleSelectGenre(genre);
+  };
+
+  const handleClearSignatureForTopic = (targetTopic: ThemeCategory) => {
+    setTopicSignatureMusic((prev) =>
+      clearSignatureMusicForTopic(prev, targetTopic),
+    );
+  };
+
   // Waveform section picker for the selected library song (shown inside its own list)
   const renderMusicClipPicker = () => {
     if (!selectedOnlineTrack || !musicEnabled || customMusicTrack) return null;
@@ -4451,7 +4563,21 @@ export default function App() {
         startSec={startSec}
         suggestedSec={suggestedSec}
         isPreviewPlaying={musicPreviewPlaying}
-        onChangeStart={(sec) => setMusicClipStartSec(sec)}
+        onChangeStart={(sec) => {
+          setMusicClipStartSec(sec);
+          if (isTrackPinnedForTopic(topicSignatureMusic, category, selectedOnlineTrack.id)) {
+            setTopicSignatureMusic((prev) =>
+              setSignatureMusicForTopic(
+                prev,
+                buildSignatureEntryFromTrack({
+                  topic: category,
+                  track: selectedOnlineTrack,
+                  clipStartSec: sec,
+                }),
+              ),
+            );
+          }
+        }}
         onResetToSuggested={() => {
           setMusicClipStartSec(null);
           setStartMusicAtPeak(true);
@@ -8951,16 +9077,8 @@ export default function App() {
 
                       {/* Pinned Signature Card: Jakuzi — Koca Bir Saçmalık Tarzı (135 BPM Coldwave) */}
                       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDetectedMusicPeakSec(null);
-                            handleSelectGenre('darkwave');
-                            if (previewPlayingMode === 'combo') {
-                              stopTonePreview();
-                            }
-                          }}
-                          className={`sm:col-span-2 flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+                        <div
+                          className={`sm:col-span-2 flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
                             musicEnabled &&
                             !selectedOnlineTrack &&
                             !customMusicTrack &&
@@ -8969,36 +9087,87 @@ export default function App() {
                               : 'border-stone-300 bg-[#FAF7F0] text-stone-900 hover:border-stone-900'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold">
-                              Jakuzi — Koca Bir Saçmalık Tarzı (Darkwave)
-                            </span>
-                            <span
-                              className={`text-[10px] font-mono ${
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetectedMusicPeakSec(null);
+                                handleSelectGenre('darkwave');
+                                if (previewPlayingMode === 'combo') {
+                                  stopTonePreview();
+                                }
+                              }}
+                              className="min-w-0 flex-1 text-left cursor-pointer"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-semibold">
+                                  Jakuzi — Koca Bir Saçmalık Tarzı (Darkwave)
+                                </span>
+                                <span
+                                  className={`text-[10px] font-mono ${
+                                    musicEnabled &&
+                                    !selectedOnlineTrack &&
+                                    !customMusicTrack &&
+                                    musicGenre === 'darkwave'
+                                      ? 'text-amber-300'
+                                      : 'text-amber-800'
+                                  }`}
+                                >
+                                  135 BPM · Bb–C–Am / Gm
+                                </span>
+                              </div>
+                              <span
+                                className={`mt-1 block text-[11px] leading-relaxed ${
+                                  musicEnabled &&
+                                  !selectedOnlineTrack &&
+                                  !customMusicTrack &&
+                                  musicGenre === 'darkwave'
+                                    ? 'text-stone-300'
+                                    : 'text-stone-600'
+                                }`}
+                              >
+                                Düz 8’lik post-punk analog bas, kaset doygunluklu Juno-106 akorları, orta register coldwave synth melodisi ve LinnDrum gated davulları.
+                              </span>
+                            </button>
+                            {(() => {
+                              const isDarkwavePinned =
+                                topicSignatureMusic.byTopic[category]?.source === 'synth' &&
+                                topicSignatureMusic.byTopic[category]?.genre === 'darkwave';
+                              const isActiveDarkwave =
                                 musicEnabled &&
                                 !selectedOnlineTrack &&
                                 !customMusicTrack &&
-                                musicGenre === 'darkwave'
-                                  ? 'text-amber-300'
-                                  : 'text-amber-800'
-                              }`}
-                            >
-                              135 BPM · Bb–C–Am / Gm
-                            </span>
+                                musicGenre === 'darkwave';
+                              return (
+                                <button
+                                  type="button"
+                                  title={`${THEME_PALETTES[category].label} konusu için imza müziği olarak kaydet`}
+                                  onClick={() =>
+                                    isDarkwavePinned
+                                      ? handleClearSignatureForTopic(category)
+                                      : handlePinSynthForCurrentTopic(
+                                          'darkwave',
+                                          'Jakuzi — Darkwave (135 BPM)',
+                                          'Dahili Coldwave Synth',
+                                        )
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors cursor-pointer shrink-0 ${
+                                    isDarkwavePinned
+                                      ? 'border-amber-500 bg-amber-500/20 text-amber-300'
+                                      : isActiveDarkwave
+                                        ? 'border-stone-700 bg-stone-800 text-stone-200 hover:border-amber-400'
+                                        : 'border-stone-300 bg-white text-stone-700 hover:border-amber-700'
+                                  }`}
+                                >
+                                  <Bookmark
+                                    className={`h-3 w-3 ${isDarkwavePinned ? 'fill-current' : ''}`}
+                                  />
+                                  <span>{isDarkwavePinned ? 'İmza' : 'İmza Yap'}</span>
+                                </button>
+                              );
+                            })()}
                           </div>
-                          <span
-                            className={`mt-1 text-[11px] leading-relaxed ${
-                              musicEnabled &&
-                              !selectedOnlineTrack &&
-                              !customMusicTrack &&
-                              musicGenre === 'darkwave'
-                                ? 'text-stone-300'
-                                : 'text-stone-600'
-                            }`}
-                          >
-                            Düz 8’lik post-punk analog bas, kaset doygunluklu Juno-106 akorları, orta register coldwave synth melodisi ve LinnDrum gated davulları.
-                          </span>
-                        </button>
+                        </div>
 
                         <button
                           type="button"
@@ -9024,6 +9193,207 @@ export default function App() {
                         </button>
                       </div>
 
+                      {/* Konu İmza Müziği: 1 consistent signature track per topic for viewer recognition */}
+                      {(() => {
+                        const currentSignature = topicSignatureMusic.byTopic[category];
+                        const pinnedCount = Object.keys(topicSignatureMusic.byTopic).length;
+                        const isSignatureCurrentlyActive = Boolean(
+                          currentSignature &&
+                            musicEnabled &&
+                            !customMusicTrack &&
+                            (currentSignature.source === 'synth'
+                              ? !selectedOnlineTrack && musicGenre === currentSignature.genre
+                              : selectedOnlineTrack?.id === currentSignature.track?.id),
+                        );
+                        return (
+                          <div
+                            data-testid="topic-signature-music-panel"
+                            className="mt-3 rounded-xl border border-amber-700/35 bg-amber-50/55 p-3.5"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Bookmark className="h-3.5 w-3.5 fill-amber-700 text-amber-700" />
+                                  <p className="text-xs font-semibold text-stone-950">
+                                    Konu İmza Müziği · {THEME_PALETTES[category].label}
+                                  </p>
+                                  <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-amber-900 border border-amber-700/20">
+                                    {pinnedCount}/12 konu sabitli
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-stone-600">
+                                  Her konu için 1 imza parça sabitle; izleyiciler konuyu müziğinden anında tanısın.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  aria-pressed={topicSignatureMusic.autoApplyOnTopicChange}
+                                  onClick={() =>
+                                    setTopicSignatureMusic((prev) => ({
+                                      ...prev,
+                                      autoApplyOnTopicChange: !prev.autoApplyOnTopicChange,
+                                    }))
+                                  }
+                                  className={`rounded-md border px-2 py-1 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                                    topicSignatureMusic.autoApplyOnTopicChange
+                                      ? 'border-stone-900 bg-stone-900 text-white'
+                                      : 'border-stone-300 bg-white text-stone-600 hover:border-stone-500'
+                                  }`}
+                                >
+                                  Konuda Otomatik Seç:{' '}
+                                  {topicSignatureMusic.autoApplyOnTopicChange ? 'Açık' : 'Kapalı'}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-expanded={showAllTopicSignatures}
+                                  onClick={() => setShowAllTopicSignatures((v) => !v)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-[10.5px] font-medium text-stone-700 hover:border-amber-700 cursor-pointer"
+                                >
+                                  <span>Tüm Konular</span>
+                                  {showAllTopicSignatures ? (
+                                    <ChevronUp className="h-3 w-3" />
+                                  ) : (
+                                    <ChevronDown className="h-3 w-3" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+
+                            {currentSignature ? (
+                              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-700/35 bg-white px-3 py-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate text-xs font-semibold text-stone-950">
+                                      {currentSignature.label}
+                                    </span>
+                                    {isSignatureCurrentlyActive && (
+                                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 shrink-0">
+                                        ✓ Aktif
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="truncate text-[11px] text-stone-500">
+                                    {currentSignature.artistOrStyle}
+                                    {typeof currentSignature.clipStartSec === 'number'
+                                      ? ` · Kesit: ${Math.floor(currentSignature.clipStartSec / 60)}:${String(Math.floor(currentSignature.clipStartSec % 60)).padStart(2, '0')}`
+                                      : ''}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {!isSignatureCurrentlyActive && (
+                                    <button
+                                      type="button"
+                                      onClick={() => applyTopicSignatureEntry(currentSignature, false)}
+                                      className="rounded-md border border-amber-700 bg-amber-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-800 cursor-pointer"
+                                    >
+                                      Uygula
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isSignatureCurrentlyActive && musicPreviewPlaying) {
+                                        setMusicPreviewPlaying(false);
+                                      } else {
+                                        applyTopicSignatureEntry(currentSignature, true);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-[#FAF7F0] px-2 py-1 text-[11px] font-medium text-stone-700 hover:border-amber-700 cursor-pointer"
+                                  >
+                                    {isSignatureCurrentlyActive && musicPreviewPlaying ? (
+                                      <>
+                                        <Pause className="h-3 w-3" />
+                                        <span>Durdur</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Play className="h-3 w-3" />
+                                        <span>Dinle</span>
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClearSignatureForTopic(category)}
+                                    className="rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] text-stone-500 hover:border-red-300 hover:text-red-700 cursor-pointer"
+                                  >
+                                    Kaldır
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-amber-700/35 bg-white/75 px-3 py-2">
+                                <p className="min-w-0 flex-1 text-[11px] text-stone-600">
+                                  <span className="font-medium text-stone-900">
+                                    {THEME_PALETTES[category].label}
+                                  </span>{' '}
+                                  için henüz imza müziği sabitlenmedi. Aşağıdan beğendiğin bir parçada{' '}
+                                  <span className="font-semibold text-amber-900">İmza Yap</span> butonuna tıkla.
+                                </p>
+                                {selectedOnlineTrack && !customMusicTrack && musicEnabled && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePinTrackForCurrentTopic(selectedOnlineTrack)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-amber-700 bg-amber-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-800 cursor-pointer shrink-0"
+                                  >
+                                    <Bookmark className="h-3 w-3" />
+                                    <span>Aktif Parçayı İmza Yap</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {showAllTopicSignatures && (
+                              <div className="mt-2.5 grid grid-cols-1 gap-1.5 border-t border-amber-700/20 pt-2.5 sm:grid-cols-2">
+                                {(Object.keys(THEME_PALETTES) as ThemeCategory[]).map((topicKey) => {
+                                  const saved = topicSignatureMusic.byTopic[topicKey];
+                                  const isCurrentTopic = topicKey === category;
+                                  return (
+                                    <div
+                                      key={topicKey}
+                                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                                        isCurrentTopic
+                                          ? 'border-amber-700 bg-white'
+                                          : 'border-stone-200/80 bg-white/75'
+                                      }`}
+                                    >
+                                      <div className="min-w-0 flex-1">
+                                        <span className="font-semibold text-stone-900">
+                                          {THEME_PALETTES[topicKey].label}
+                                        </span>
+                                        <p className="truncate text-[10px] text-stone-500">
+                                          {saved ? saved.label : 'Henüz sabitlenmedi'}
+                                        </p>
+                                      </div>
+                                      {saved && (
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => applyTopicSignatureEntry(saved, false)}
+                                            className="rounded border border-stone-200 bg-[#FAF7F0] px-1.5 py-0.5 text-[10px] font-medium text-stone-700 hover:border-amber-700 cursor-pointer"
+                                          >
+                                            Seç
+                                          </button>
+                                          <button
+                                            type="button"
+                                            aria-label={`${THEME_PALETTES[topicKey].label} imza müziğini kaldır`}
+                                            onClick={() => handleClearSignatureForTopic(topicKey)}
+                                            className="rounded border border-stone-200 bg-white p-0.5 text-stone-400 hover:border-red-300 hover:text-red-700 cursor-pointer"
+                                          >
+                                            <X className="h-3 w-3" />
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {customMusicTrack && (
                         <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-700 bg-amber-50/80 px-3.5 py-2.5 text-xs text-stone-900">
                           <div className="min-w-0">
@@ -9040,7 +9410,7 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* Jamendo: modern independent Creative Commons music */}
+                      {/* Jamendo: curated contemplative Creative Commons music matched to topic & voiceover pacing */}
                       <div
                         data-testid="jamendo-music-panel"
                         className="mt-3 rounded-xl border border-stone-200 bg-[#FAF7F0] p-3.5"
@@ -9048,10 +9418,10 @@ export default function App() {
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-semibold text-stone-900">
-                              Jamendo · Modern Bağımsız Müzik (Creative Commons)
+                              Jamendo · Konuya Uygun Enstrümantal Müzikler (Creative Commons)
                             </p>
                             <p className="text-[11px] text-stone-500">
-                              Bağımsız sanatçılardan darkwave, post-punk, synthwave ve daha fazlası. Videoda kullanılamayan (ND) ve indirmeye kapalı parçalar gösterilmez.
+                              Yalnızca anlatım konseptine uyan yavaş/orta tempolu piyano, çello, ambient ve zen kayıtları sıralanır; hızlı/pop/metal, sözlü ve ND parçalar filtrelenir.
                             </p>
                           </div>
                           {isLoadingJamendo && (
@@ -9074,7 +9444,7 @@ export default function App() {
                                   type="search"
                                   value={jamendoQuery}
                                   onChange={(e) => setJamendoQuery(e.target.value)}
-                                  placeholder="Jamendo'da ara (ör. coldwave, joy division, melancholic synth)..."
+                                  placeholder="Jamendo'da ara (ör. piano, cello, melancholic, darkambient, zen)..."
                                   aria-label="Jamendo müzik ara"
                                   className="w-full rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-3 text-xs text-stone-900 placeholder:text-stone-400 focus:border-amber-700 focus:outline-none"
                                 />
@@ -9117,7 +9487,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     aria-pressed={activeRec}
-                                    title={`Videonun teması (${THEME_PALETTES[category].label}) için seçilen müzik tarzları`}
+                                    title={`Videonun konusu (${THEME_PALETTES[category].label}) için filtrelenen anlatım müzikleri`}
                                     onClick={() => {
                                       setJamendoQuery('');
                                       setJamendoDebouncedQuery('');
@@ -9132,7 +9502,7 @@ export default function App() {
                                     <Sparkles
                                       className={`h-3 w-3 ${activeRec ? 'text-amber-300' : 'text-amber-700'}`}
                                     />
-                                    Önerilen · {THEME_PALETTES[category].label}
+                                    Konuya Özel · {THEME_PALETTES[category].label}
                                   </button>
                                 );
                               })()}
@@ -9169,7 +9539,7 @@ export default function App() {
                             <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
                               {!isLoadingJamendo && jamendoTracks.length === 0 && !jamendoError ? (
                                 <p className="col-span-full py-4 text-center text-xs text-stone-500">
-                                  Bu seçimle videoda kullanılabilir parça bulunamadı. Başka bir tarz veya kelime dene.
+                                  Bu seçimle konseptimize uygun parça bulunamadı. Başka bir ruh hâli seç veya “Ticari Kullanıma Uygun” filtresini esnet.
                                 </p>
                               ) : (
                                 jamendoTracks.map((track) => {
@@ -9177,6 +9547,11 @@ export default function App() {
                                     musicEnabled &&
                                     !customMusicTrack &&
                                     selectedOnlineTrack?.id === track.id;
+                                  const isPinned = isTrackPinnedForTopic(
+                                    topicSignatureMusic,
+                                    category,
+                                    track.id,
+                                  );
                                   return (
                                     <div
                                       key={track.id}
@@ -9228,37 +9603,62 @@ export default function App() {
                                         </div>
                                       </button>
 
-                                      <button
-                                        type="button"
-                                        aria-label={`${track.title} parçasını dinle`}
-                                        onClick={() => {
-                                          if (isSelected && musicPreviewPlaying) {
-                                            setMusicPreviewPlaying(false);
-                                          } else {
-                                            ensureAudioContext();
-                                            stopTonePreview();
-                                            handleSelectOnlineTrack(track);
-                                            setMusicPreviewPlaying(true);
+                                      <div className="flex flex-col items-end gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          aria-label={`${track.title} parçasını dinle`}
+                                          onClick={() => {
+                                            if (isSelected && musicPreviewPlaying) {
+                                              setMusicPreviewPlaying(false);
+                                            } else {
+                                              ensureAudioContext();
+                                              stopTonePreview();
+                                              handleSelectOnlineTrack(track);
+                                              setMusicPreviewPlaying(true);
+                                            }
+                                          }}
+                                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                                            isSelected && musicPreviewPlaying
+                                              ? 'border-stone-900 bg-stone-900 text-white'
+                                              : 'border-stone-200 bg-[#FAF7F0] text-stone-700 hover:border-amber-700'
+                                          }`}
+                                        >
+                                          {isSelected && musicPreviewPlaying ? (
+                                            <>
+                                              <Pause className="h-3 w-3" />
+                                              <span>Durdur</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Play className="h-3 w-3" />
+                                              <span>Dinle</span>
+                                            </>
+                                          )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          title={
+                                            isPinned
+                                              ? `${THEME_PALETTES[category].label} imza müziğini kaldır`
+                                              : `${THEME_PALETTES[category].label} konusu için imza müziği yap`
                                           }
-                                        }}
-                                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
-                                          isSelected && musicPreviewPlaying
-                                            ? 'border-stone-900 bg-stone-900 text-white'
-                                            : 'border-stone-200 bg-[#FAF7F0] text-stone-700 hover:border-amber-700'
-                                        }`}
-                                      >
-                                        {isSelected && musicPreviewPlaying ? (
-                                          <>
-                                            <Pause className="h-3 w-3" />
-                                            <span>Durdur</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Play className="h-3 w-3" />
-                                            <span>Dinle</span>
-                                          </>
-                                        )}
-                                      </button>
+                                          onClick={() =>
+                                            isPinned
+                                              ? handleClearSignatureForTopic(category)
+                                              : handlePinTrackForCurrentTopic(track)
+                                          }
+                                          className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                                            isPinned
+                                              ? 'border-amber-700 bg-amber-100 text-amber-950'
+                                              : 'border-stone-200 bg-white text-stone-500 hover:border-amber-700 hover:text-amber-900'
+                                          }`}
+                                        >
+                                          <Bookmark
+                                            className={`h-2.5 w-2.5 ${isPinned ? 'fill-amber-700 text-amber-700' : ''}`}
+                                          />
+                                          <span>{isPinned ? 'İmza' : 'İmza Yap'}</span>
+                                        </button>
+                                      </div>
                                     </div>
                                   );
                                 })
@@ -9293,165 +9693,230 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* Live Online Royalty-Free Popular Reels Music Catalog */}
-                      <div className="mt-3 rounded-xl border border-stone-200 bg-[#FAF7F0] p-3.5">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
+                      {/* Collapsible Live Online Royalty-Free Popular Reels Music Catalog */}
+                      <div
+                        data-testid="online-music-catalog-panel"
+                        className="mt-3 rounded-xl border border-stone-200 bg-[#FAF7F0] overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={showOnlineMusicCatalog}
+                          onClick={() => setShowOnlineMusicCatalog((prev) => !prev)}
+                          className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors hover:bg-stone-100/70 cursor-pointer"
+                        >
                           <div className="min-w-0 flex-1">
-                            <p className="text-xs font-semibold text-stone-900">
-                              Online Popüler Telifsiz Müzikler (Gerçek Stüdyo Kayıtları · CC-BY 4.0)
-                            </p>
-                            <p className="text-[11px] text-stone-500">
-                              Parçalar yavaş giriş yerine otomatik algılanan patlama (hit) noktasından başlar; canlı önizleme, Outro yükselişi ve 1080p MP4 videoya bu noktadan işlenir.
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              aria-pressed={startMusicAtPeak}
-                              onClick={() => setStartMusicAtPeak((prev) => !prev)}
-                              className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                                startMusicAtPeak
-                                  ? 'border-amber-700 bg-amber-100 text-amber-950'
-                                  : 'border-stone-300 bg-white text-stone-600 hover:border-stone-500'
-                              }`}
-                            >
-                              Patlama Noktasından Başlat: {startMusicAtPeak ? 'Açık' : 'Kapalı'}
-                            </button>
-                            {startMusicAtPeak &&
-                              activeExternalMusicUrl &&
-                              detectedMusicPeakSec !== null && (
-                                <span className="font-mono text-[10px] text-amber-900 whitespace-nowrap">
-                                  Hit: {Math.floor(detectedMusicPeakSec / 60)}:
-                                  {String(Math.floor(detectedMusicPeakSec % 60)).padStart(2, '0')}
-                                </span>
-                              )}
-                          </div>
-                        </div>
-
-                        {/* Search + Category Filters */}
-                        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center">
-                          <div className="relative flex-1">
-                            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
-                            <input
-                              type="search"
-                              value={onlineMusicQuery}
-                              onChange={(e) => setOnlineMusicQuery(e.target.value)}
-                              placeholder="Online müzik ara (ör. piyano, karanlık, sinematik, caz, synth)..."
-                              aria-label="Online telifsiz müzik ara"
-                              className="w-full rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-3 text-xs text-stone-900 placeholder:text-stone-400 focus:border-amber-700 focus:outline-none"
-                            />
-                          </div>
-                          {isLoadingOnlineMusic && (
-                            <span className="text-[11px] text-amber-800 whitespace-nowrap">
-                              Aranıyor...
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {ONLINE_MUSIC_CATEGORIES.map((cat) => {
-                            const activeCat = onlineMusicCategory === cat.id;
-                            return (
-                              <button
-                                key={cat.id}
-                                type="button"
-                                onClick={() => setOnlineMusicCategory(cat.id)}
-                                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                                  activeCat
-                                    ? 'border-stone-900 bg-stone-900 text-white'
-                                    : 'border-stone-200 bg-white text-stone-600 hover:border-stone-400'
-                                }`}
-                              >
-                                {cat.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {onlineMusicTracks.length === 0 ? (
-                            <p className="col-span-full py-4 text-center text-xs text-stone-500">
-                              Bu aramayla eşleşen parça bulunamadı. Farklı bir kelime deneyin (ör. piyano, synth, caz).
-                            </p>
-                          ) : (
-                            onlineMusicTracks.map((track) => {
-                              const isSelected =
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-semibold text-stone-900">
+                                Online Popüler Telifsiz Müzikler (Gerçek Stüdyo Kayıtları · CC-BY 4.0)
+                              </p>
+                              {selectedOnlineTrack &&
+                                (selectedOnlineTrack as Partial<JamendoTrack>).source !== 'jamendo' &&
                                 musicEnabled &&
-                                !customMusicTrack &&
-                                selectedOnlineTrack?.id === track.id;
-                              return (
-                                <div
-                                  key={track.id}
-                                  className={`flex items-start justify-between gap-2 rounded-lg border p-2.5 transition-colors ${
-                                    isSelected
-                                      ? 'border-amber-700 bg-amber-50/90 text-stone-950'
-                                      : 'border-stone-200 bg-white text-stone-800 hover:border-stone-300'
+                                !customMusicTrack && (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                    Aktif: {selectedOnlineTrack.title}
+                                  </span>
+                                )}
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-stone-500">
+                              {showOnlineMusicCatalog
+                                ? 'Parçalar yavaş giriş yerine otomatik algılanan patlama (hit) noktasından başlar; canlı önizleme, Outro yükselişi ve 1080p MP4 videoya bu noktadan işlenir.'
+                                : 'Stüdyo kayıtlarını, aramayı ve kategori filtrelerini görmek için tıkla.'}
+                            </p>
+                          </div>
+                          <span className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 shrink-0">
+                            <span>{showOnlineMusicCatalog ? 'Gizle' : 'Detayları Gör'}</span>
+                            {showOnlineMusicCatalog ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                        </button>
+
+                        {showOnlineMusicCatalog && (
+                          <div className="border-t border-stone-200/80 px-3.5 pt-3 pb-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  aria-pressed={startMusicAtPeak}
+                                  onClick={() => setStartMusicAtPeak((prev) => !prev)}
+                                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                    startMusicAtPeak
+                                      ? 'border-amber-700 bg-amber-100 text-amber-950'
+                                      : 'border-stone-300 bg-white text-stone-600 hover:border-stone-500'
                                   }`}
                                 >
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSelectOnlineTrack(track)}
-                                    className="min-w-0 flex-1 text-left cursor-pointer"
-                                  >
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="truncate text-xs font-semibold text-stone-950">
-                                        {track.title}
-                                      </span>
-                                      <span
-                                        className="font-mono text-[10px] text-stone-400 shrink-0"
-                                        title={`Parçanın tamamı ${track.durationLabel}; videoda en vurucu ${MUSIC_CLIP_DURATION_SEC} saniyesi kullanılır`}
-                                      >
-                                        {MUSIC_CLIP_DURATION_SEC} sn
-                                      </span>
-                                    </div>
-                                    <p className="mt-0.5 truncate text-[11px] text-stone-600">
-                                      {track.subtitle}
-                                    </p>
-                                    <p className="mt-0.5 truncate text-[10px] text-stone-400">
-                                      {track.instruments} · {track.artist}
-                                    </p>
-                                  </button>
+                                  Patlama Noktasından Başlat: {startMusicAtPeak ? 'Açık' : 'Kapalı'}
+                                </button>
+                                {startMusicAtPeak &&
+                                  activeExternalMusicUrl &&
+                                  detectedMusicPeakSec !== null && (
+                                    <span className="font-mono text-[10px] text-amber-900 whitespace-nowrap">
+                                      Hit: {Math.floor(detectedMusicPeakSec / 60)}:
+                                      {String(Math.floor(detectedMusicPeakSec % 60)).padStart(2, '0')}
+                                    </span>
+                                  )}
+                              </div>
+                              {isLoadingOnlineMusic && (
+                                <span className="text-[11px] text-amber-800 whitespace-nowrap">
+                                  Aranıyor...
+                                </span>
+                              )}
+                            </div>
 
+                            {/* Search + Category Filters */}
+                            <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center">
+                              <div className="relative flex-1">
+                                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+                                <input
+                                  type="search"
+                                  value={onlineMusicQuery}
+                                  onChange={(e) => setOnlineMusicQuery(e.target.value)}
+                                  placeholder="Online müzik ara (ör. piyano, karanlık, sinematik, caz, synth)..."
+                                  aria-label="Online telifsiz müzik ara"
+                                  className="w-full rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-3 text-xs text-stone-900 placeholder:text-stone-400 focus:border-amber-700 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {ONLINE_MUSIC_CATEGORIES.map((cat) => {
+                                const activeCat = onlineMusicCategory === cat.id;
+                                return (
                                   <button
+                                    key={cat.id}
                                     type="button"
-                                    aria-label={`${track.title} parçasını dinle`}
-                                    onClick={() => {
-                                      if (isSelected && musicPreviewPlaying) {
-                                        setMusicPreviewPlaying(false);
-                                      } else {
-                                        ensureAudioContext();
-                                        stopTonePreview();
-                                        handleSelectOnlineTrack(track);
-                                        setMusicPreviewPlaying(true);
-                                      }
-                                    }}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer shrink-0 ${
-                                      isSelected && musicPreviewPlaying
+                                    onClick={() => setOnlineMusicCategory(cat.id)}
+                                    className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                                      activeCat
                                         ? 'border-stone-900 bg-stone-900 text-white'
-                                        : 'border-stone-200 bg-[#FAF7F0] text-stone-700 hover:border-amber-700'
+                                        : 'border-stone-200 bg-white text-stone-600 hover:border-stone-400'
                                     }`}
                                   >
-                                    {isSelected && musicPreviewPlaying ? (
-                                      <>
-                                        <Pause className="h-3 w-3" />
-                                        <span>Durdur</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Play className="h-3 w-3" />
-                                        <span>Dinle</span>
-                                      </>
-                                    )}
+                                    {cat.label}
                                   </button>
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
+                                );
+                              })}
+                            </div>
 
-                        {selectedOnlineTrack &&
-                          (selectedOnlineTrack as Partial<JamendoTrack>).source !== 'jamendo' &&
-                          renderMusicClipPicker()}
+                            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {onlineMusicTracks.length === 0 ? (
+                                <p className="col-span-full py-4 text-center text-xs text-stone-500">
+                                  Bu aramayla eşleşen parça bulunamadı. Farklı bir kelime deneyin (ör. piyano, synth, caz).
+                                </p>
+                              ) : (
+                                onlineMusicTracks.map((track) => {
+                                  const isSelected =
+                                    musicEnabled &&
+                                    !customMusicTrack &&
+                                    selectedOnlineTrack?.id === track.id;
+                                  const isPinned = isTrackPinnedForTopic(
+                                    topicSignatureMusic,
+                                    category,
+                                    track.id,
+                                  );
+                                  return (
+                                    <div
+                                      key={track.id}
+                                      className={`flex items-start justify-between gap-2 rounded-lg border p-2.5 transition-colors ${
+                                        isSelected
+                                          ? 'border-amber-700 bg-amber-50/90 text-stone-950'
+                                          : 'border-stone-200 bg-white text-stone-800 hover:border-stone-300'
+                                      }`}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSelectOnlineTrack(track)}
+                                        className="min-w-0 flex-1 text-left cursor-pointer"
+                                      >
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="truncate text-xs font-semibold text-stone-950">
+                                            {track.title}
+                                          </span>
+                                          <span
+                                            className="font-mono text-[10px] text-stone-400 shrink-0"
+                                            title={`Parçanın tamamı ${track.durationLabel}; videoda en vurucu ${MUSIC_CLIP_DURATION_SEC} saniyesi kullanılır`}
+                                          >
+                                            {MUSIC_CLIP_DURATION_SEC} sn
+                                          </span>
+                                        </div>
+                                        <p className="mt-0.5 truncate text-[11px] text-stone-600">
+                                          {track.subtitle}
+                                        </p>
+                                        <p className="mt-0.5 truncate text-[10px] text-stone-400">
+                                          {track.instruments} · {track.artist}
+                                        </p>
+                                      </button>
+
+                                      <div className="flex flex-col items-end gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          aria-label={`${track.title} parçasını dinle`}
+                                          onClick={() => {
+                                            if (isSelected && musicPreviewPlaying) {
+                                              setMusicPreviewPlaying(false);
+                                            } else {
+                                              ensureAudioContext();
+                                              stopTonePreview();
+                                              handleSelectOnlineTrack(track);
+                                              setMusicPreviewPlaying(true);
+                                            }
+                                          }}
+                                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                                            isSelected && musicPreviewPlaying
+                                              ? 'border-stone-900 bg-stone-900 text-white'
+                                              : 'border-stone-200 bg-[#FAF7F0] text-stone-700 hover:border-amber-700'
+                                          }`}
+                                        >
+                                          {isSelected && musicPreviewPlaying ? (
+                                            <>
+                                              <Pause className="h-3 w-3" />
+                                              <span>Durdur</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Play className="h-3 w-3" />
+                                              <span>Dinle</span>
+                                            </>
+                                          )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          title={
+                                            isPinned
+                                              ? `${THEME_PALETTES[category].label} imza müziğini kaldır`
+                                              : `${THEME_PALETTES[category].label} konusu için imza müziği yap`
+                                          }
+                                          onClick={() =>
+                                            isPinned
+                                              ? handleClearSignatureForTopic(category)
+                                              : handlePinTrackForCurrentTopic(track)
+                                          }
+                                          className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                                            isPinned
+                                              ? 'border-amber-700 bg-amber-100 text-amber-950'
+                                              : 'border-stone-200 bg-white text-stone-500 hover:border-amber-700 hover:text-amber-900'
+                                          }`}
+                                        >
+                                          <Bookmark
+                                            className={`h-2.5 w-2.5 ${isPinned ? 'fill-amber-700 text-amber-700' : ''}`}
+                                          />
+                                          <span>{isPinned ? 'İmza' : 'İmza Yap'}</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })
+                              )}
+                            </div>
+
+                            {selectedOnlineTrack &&
+                              (selectedOnlineTrack as Partial<JamendoTrack>).source !== 'jamendo' &&
+                              renderMusicClipPicker()}
+                          </div>
+                        )}
                       </div>
                     </div>
 
