@@ -37,6 +37,13 @@ import {
   type AudioSyncedWordTimeline,
 } from './subtitleTiming';
 import {
+  findUndecodedScenes,
+  isAacOutputPlausible,
+  isMobileWebBrowserNow,
+  measurePeak,
+  SILENCE_PEAK_THRESHOLD,
+} from './exportAudioGuards';
+import {
   computeBoundedSubtitleLayout,
   getTextZoneMaxBottomY,
   REELS_FRAME_LAYOUT,
@@ -94,12 +101,27 @@ async function decodeAudioUrl(
   ctx: AudioContext,
   url: string,
 ): Promise<AudioBuffer | null> {
+  let arrayBuffer: ArrayBuffer;
   try {
     const response = await fetch(url);
-    const arrayBuffer = await response.arrayBuffer();
-    return await ctx.decodeAudioData(arrayBuffer);
+    if (!response.ok) return null;
+    arrayBuffer = await response.arrayBuffer();
   } catch {
     return null;
+  }
+  // decodeAudioData detaches its input, so each attempt gets its own copy
+  try {
+    return await ctx.decodeAudioData(arrayBuffer.slice(0));
+  } catch {
+    // Mobile browsers can refuse decoding on an AudioContext that was created
+    // outside a tap (suspended/interrupted); an OfflineAudioContext never is.
+    try {
+      if (typeof OfflineAudioContext === 'undefined') return null;
+      const offline = new OfflineAudioContext(1, 1, 48000);
+      return await offline.decodeAudioData(arrayBuffer.slice(0));
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -732,6 +754,9 @@ async function tryEncodeAudioBufferToAacChunks(
   }
 }
 
+/** The mixed soundtrack came out silent: stop instead of shipping a mute MP4 */
+class SilentExportError extends Error {}
+
 export async function exportVerticalMp4Video(
   options: VideoExportOptions,
 ): Promise<Blob> {
@@ -800,6 +825,19 @@ export async function exportVerticalMp4Video(
           )
         : scenes.map(() => null);
 
+    // Never export a silent video because a voice clip failed to decode
+    if (voiceMode === 'ai') {
+      const {failedScenes} = findUndecodedScenes(
+        scenes.map((s) => s.audioDataUrl),
+        sceneBuffers,
+      );
+      if (failedScenes.length > 0) {
+        throw new Error(
+          `Sahne ${failedScenes.join(', ')} seslendirmesi bu cihazda okunamadı; video sessiz çıkacağı için indirme durduruldu. Sayfayı yenileyip tekrar deneyin ya da bu sahneleri yeniden seslendirin.`,
+        );
+      }
+    }
+
     // Precompute waveform-locked word timelines for every scene with audio so
     // exported captions & gold highlights stay 1:1 synced even on slow/paused delivery.
     const sceneWordTimings: Array<AudioSyncedWordTimeline | null> = scenes.map(
@@ -820,6 +858,11 @@ export async function exportVerticalMp4Video(
       musicEnabled && musicVolume > 0 && synthOptions.externalAudioUrl
         ? await decodeAudioUrl(decodeCtx, synthOptions.externalAudioUrl)
         : null;
+    if (musicEnabled && musicVolume > 0 && synthOptions.externalAudioUrl && !externalMusicBuffer) {
+      throw new Error(
+        'Seçilen müzik parçası bu cihazda indirilemedi ya da okunamadı; video müziksiz çıkacağı için indirme durduruldu. Tekrar deneyin veya başka bir parça seçin.',
+      );
+    }
 
     const clampedPauseSec = Math.max(0.15, Math.min(1.5, scenePauseSec));
     const baseSceneDurations = scenes.map((scene, idx) => {
@@ -1416,12 +1459,36 @@ export async function exportVerticalMp4Video(
           scheduleExportAudioGraph(offlineCtx, offlineCtx.destination, 0);
           const renderedAudio = await offlineCtx.startRendering();
 
+          const renderedChannels: Float32Array[] = [];
+          for (let ch = 0; ch < renderedAudio.numberOfChannels; ch++) {
+            renderedChannels.push(renderedAudio.getChannelData(ch));
+          }
+          const renderedPeak = measurePeak(renderedChannels);
+          const expectsAudio =
+            sceneBuffers.some(Boolean) ||
+            Boolean(ownBuffer) ||
+            (musicEnabled && musicVolume > 0);
+          if (expectsAudio && renderedPeak < SILENCE_PEAK_THRESHOLD) {
+            throw new SilentExportError(
+              'Videonun sesi boş oluştu (seslendirme ve müzik duyulmuyor); sessiz video indirilmesin diye işlem durduruldu. Sayfayı yenileyip tekrar deneyin.',
+            );
+          }
+
           // If H.264 MP4 is selected, try encoding AAC-LC right in the browser so we can
-          // produce the final Instagram-ready faststart MP4 with ZERO server upload!
-          const directAac =
-            chosenCodec.container === 'mp4'
+          // produce the final Instagram-ready faststart MP4 with ZERO server upload.
+          // Phones skip this: their hardware AAC encoders produced silent MP4s, so the
+          // mixed WAV goes to the server's ffmpeg instead (same as the fallback below).
+          let directAac =
+            chosenCodec.container === 'mp4' && !isMobileWebBrowserNow()
               ? await tryEncodeAudioBufferToAacChunks(renderedAudio)
               : null;
+          if (directAac) {
+            const aacBytes = directAac.chunks.reduce((sum, c) => sum + c.chunk.byteLength, 0);
+            if (!isAacOutputPlausible(aacBytes, totalDuration, renderedPeak)) {
+              console.warn('In-browser AAC output looks silent; muxing audio on the server instead.');
+              directAac = null;
+            }
+          }
           onProgress?.(10);
 
           const totalFrames = Math.max(1, Math.ceil(totalDuration * EXPORT_FPS));
@@ -1591,6 +1658,8 @@ export async function exportVerticalMp4Video(
           return mp4Blob;
         }
       } catch (offlineErr) {
+        // A silent mix is a real problem, not a codec gap: don't retry into another silent file
+        if (offlineErr instanceof SilentExportError) throw offlineErr;
         console.warn(
           'Deterministic WebCodecs export unavailable, falling back to clamped MediaRecorder:',
           offlineErr,
@@ -1599,8 +1668,17 @@ export async function exportVerticalMp4Video(
     }
 
     // FALLBACK PATH (older browsers without VideoEncoder): MediaRecorder with strict FFmpeg duration clamping
-    if (decodeCtx.state === 'suspended') {
-      await decodeCtx.resume();
+    if (decodeCtx.state !== 'running') {
+      await Promise.race([
+        decodeCtx.resume().catch(() => {}),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]);
+    }
+    // A real-time recording from a stopped AudioContext would be silent
+    if (decodeCtx.state !== 'running') {
+      throw new Error(
+        'Tarayıcı ses motorunu başlatmadı; video sessiz çıkacağı için indirme durduruldu. Sayfaya bir kez dokunup "Videoyu İndir"e tekrar basın.',
+      );
     }
     const dest = decodeCtx.createMediaStreamDestination();
     const startTime = decodeCtx.currentTime + 0.12;
