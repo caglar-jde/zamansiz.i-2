@@ -144,3 +144,28 @@ test('Plain HTTP localhost login sets SameSite=Lax without Secure', async () => 
     },
   );
 });
+
+test('Unauthenticated script requests return JS login redirect and SW assets pass through', async () => {
+  await withGateServer(
+    {
+      SITE_PASSWORD: 'test-secret-password',
+      NODE_ENV: 'development',
+    },
+    async (baseUrl) => {
+      const scriptRes = await fetch(`${baseUrl}/src/main.tsx`, {
+        redirect: 'manual',
+        headers: {'Sec-Fetch-Dest': 'script'},
+      });
+      assert.equal(scriptRes.status, 200);
+      assert.match(scriptRes.headers.get('content-type') ?? '', /javascript/i);
+      assert.equal(scriptRes.headers.get('x-zamansiz-gate'), 'login-required');
+      assert.match(await scriptRes.text(), /window\.location\.replace\('\/login\?next='/);
+
+      // Service worker files are not redirected to HTML /login
+      for (const swPath of ['/sw.js', '/dev-sw.js', '/registerSW.js', '/workbox-afac4cd2.js']) {
+        const swRes = await fetch(`${baseUrl}${swPath}`, {redirect: 'manual'});
+        assert.notEqual(swRes.status, 302, `${swPath} should not redirect to /login`);
+      }
+    },
+  );
+});

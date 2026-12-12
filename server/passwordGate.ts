@@ -15,6 +15,9 @@ const FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const PUBLIC_PATH_PREFIXES: string[] = [];
 const PUBLIC_EXACT_PATHS = new Set([
   '/manifest.webmanifest',
+  '/sw.js',
+  '/dev-sw.js',
+  '/registerSW.js',
   '/icon.svg',
   '/favicon.ico',
   '/apple-touch-icon.png',
@@ -22,6 +25,22 @@ const PUBLIC_EXACT_PATHS = new Set([
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',
 ]);
+const WORKBOX_SCRIPT_RE = /^\/workbox-[a-zA-Z0-9_-]+\.js$/;
+
+function isScriptAssetRequest(req: express.Request): boolean {
+  const dest = (req.get('sec-fetch-dest') ?? '').toLowerCase();
+  if (dest === 'script' || dest === 'worker' || dest === 'sharedworker') {
+    return true;
+  }
+  if (dest === 'document' || dest === 'iframe') {
+    return false;
+  }
+  return (
+    req.path.startsWith('/@vite/') ||
+    req.path.startsWith('/@react-refresh') ||
+    /\.(?:m?js|tsx?)$/i.test(req.path)
+  );
+}
 
 // Sent with the gate's 401 so the frontend can tell it apart from other 401s
 // (e.g. Instagram auth) and send the user to /login.
@@ -192,7 +211,7 @@ function loginPage(
 
 export function registerPasswordGate(app: express.Express): void {
   const password = process.env.SITE_PASSWORD ?? '';
-  if (!password) {
+  if (!password.trim()) {
     return;
   }
 
@@ -270,6 +289,7 @@ export function registerPasswordGate(app: express.Express): void {
   app.use((req, res, next) => {
     if (
       PUBLIC_EXACT_PATHS.has(req.path) ||
+      WORKBOX_SCRIPT_RE.test(req.path) ||
       PUBLIC_PATH_PREFIXES.some((prefix) => req.path.startsWith(prefix))
     ) {
       next();
@@ -294,6 +314,20 @@ export function registerPasswordGate(app: express.Express): void {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader(GATE_HEADER, 'login-required');
       res.status(401).json({error: 'Oturum süresi doldu. Sayfayı yenileyip şifreyle tekrar giriş yap.'});
+      return;
+    }
+    if (isScriptAssetRequest(req)) {
+      // A cached HTML shell (e.g. from a PWA service worker) may still request
+      // JS modules while unauthenticated. Returning HTML via 302 triggers a
+      // MIME error and leaves a blank white screen; return a JS redirect instead.
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader(GATE_HEADER, 'login-required');
+      res
+        .status(200)
+        .type('application/javascript; charset=utf-8')
+        .send(
+          "if (typeof window !== 'undefined' && window.location) { window.location.replace('/login?next=' + encodeURIComponent(window.location.pathname + window.location.search)); }\n",
+        );
       return;
     }
     res.setHeader('Cache-Control', 'no-store');

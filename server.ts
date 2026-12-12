@@ -501,6 +501,33 @@ async function startServer() {
   app.get('/healthz', (_req, res) => {
     res.type('text').send('ok');
   });
+  // In development, replace any previously registered VitePWA dev service worker
+  // with a self-unregistering cleanup worker so cached HTML never masks /login
+  // or Vite module updates with a blank white screen.
+  if (process.env.NODE_ENV !== 'production') {
+    app.get('/dev-sw.js', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript; charset=utf-8').send(
+        [
+          "self.addEventListener('install', () => { self.skipWaiting(); });",
+          "self.addEventListener('activate', (event) => {",
+          '  event.waitUntil((async () => {',
+          '    try {',
+          '      const keys = await caches.keys();',
+          '      await Promise.all(keys.map((k) => caches.delete(k)));',
+          '    } catch {}',
+          '    try { await self.registration.unregister(); } catch {}',
+          "    const clients = await self.clients.matchAll({type: 'window', includeUncontrolled: true});",
+          '    for (const client of clients) {',
+          '      try { await client.navigate(client.url); } catch {}',
+          '    }',
+          '  })());',
+          '});',
+          '',
+        ].join('\n'),
+      );
+    });
+  }
   registerPasswordGate(app);
   app.use(express.json({limit: '45mb'}));
   registerVideoExportRoutes(app);
