@@ -23,3 +23,7 @@ services:
         sync: false
       - key: JAMENDO_CLIENT_ID
         sync: false
+      # Render API key (Account Settings > API Keys): lets the site show the
+      # "Son güncelleme" date straight from Render. RENDER_SERVICE_ID is set by Render.
+      - key: RENDER_API_KEY
+        sync: false

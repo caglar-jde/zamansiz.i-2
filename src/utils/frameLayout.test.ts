@@ -25,9 +25,18 @@ test('9:16 vertical safe zones keep text, illustrations, and Reels chrome cleanl
     visualTopUnderMaxZoom - textBottom >= 30,
     `Expected >= 30px breathing gap under max motion, got ${visualTopUnderMaxZoom - textBottom}px`,
   );
-  // Handle sits cleanly below groundY and above Instagram Reels 83.5% bottom danger zone
+  // Handle sits cleanly below groundY and above the Reels/Shorts bottom UI strip
   assert.ok(handleY > groundY + 30);
-  assert.ok(handleY < H * 0.835);
+  // Handle text (17px mono, middle baseline) must clear the ground line even at worst-case zoom (cross-dissolve peak)
+  const groundUnderMaxZoom = H / 2 + (groundY + 6 - H / 2) * REELS_FRAME_LAYOUT.MAX_EXPORT_ZOOM;
+  assert.ok(
+    handleY - 9 - groundUnderMaxZoom >= 10,
+    `Expected >= 10px gap between zoomed ground and handle, got ${handleY - 9 - groundUnderMaxZoom}px`,
+  );
+  // Handle text bottom stays visible above the Reels/Shorts bottom UI strip
+  assert.ok(handleY + 9 <= H * (1 - REELS_FRAME_LAYOUT.BOTTOM_UI_HARD_ZONE_RATIO));
+  // ...and sits in the lower part of the frame (not floating up by the character's feet)
+  assert.ok(handleY >= H * 0.86);
 });
 
 test('computeBoundedSubtitleLayout keeps normal 2-line captions at full 38px serif size', () => {

@@ -22,8 +22,15 @@ export const REELS_FRAME_LAYOUT = {
   /** Character ground baseline */
   GROUND_Y_RATIO: 0.78, // ~998px
 
-  /** @zamansiz.i handle safely above Instagram Reels 83.5% bottom danger zone */
-  BRAND_HANDLE_Y_RATIO: 0.816, // ~1044px
+  /**
+   * @zamansiz.i handle: as low as it can sit and still be seen on Instagram Reels and
+   * YouTube Shorts, i.e. right above the bottom 12.5% (240px of 1920) where the progress
+   * bar, audio line and Shorts action bar live. Well clear of the ground line and feet.
+   */
+  BRAND_HANDLE_Y_RATIO: 0.868, // ~1111px centre (1667px on 1080x1920); text bottom lands on the 87.5% line
+
+  /** Bottom strip of a 9:16 Reels/Shorts frame that the platform UI always covers */
+  BOTTOM_UI_HARD_ZONE_RATIO: 0.125,
 
   /** Maximum Ken Burns + cross-dissolve upward shift tolerance around mid-frame */
   MAX_EXPORT_ZOOM: 1.045 * 1.04,

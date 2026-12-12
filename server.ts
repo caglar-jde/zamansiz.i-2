@@ -11,6 +11,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {registerVideoExportRoutes} from './server/videoExportRoutes.ts';
 import {registerPasswordGate} from './server/passwordGate.ts';
+import {registerRenderDeployInfoRoute} from './server/renderDeployInfo.ts';
 import {resolveFfmpegBinary} from './server/mp4Transcoder.ts';
 import {
   detectPeakStartOffsetFromSamples,
@@ -534,6 +535,8 @@ async function startServer() {
   registerPasswordGate(app);
   app.use(express.json({limit: '45mb'}));
   registerVideoExportRoutes(app);
+  // "Son güncelleme" read live from the Render API (service updatedAt + live deploy)
+  registerRenderDeployInfoRoute(app);
 
   app.post('/api/trending-topics', async (req, res) => {
     try {

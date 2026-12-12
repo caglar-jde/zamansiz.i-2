@@ -647,6 +647,8 @@ export function drawPaperBackground(
   height: number,
   rand: () => number,
   darkMode = false,
+  /** Thin deckled border around the whole sheet; off for animated video scenes */
+  edgeFrame = true,
 ) {
   if (darkMode) {
     ctx.fillStyle = '#151413';
@@ -720,9 +722,11 @@ export function drawPaperBackground(
   }
 
   // Soft outer deckled paper edge vignette
-  ctx.strokeStyle = 'rgba(148, 130, 104, 0.2)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, width - 6, height - 6);
+  if (edgeFrame) {
+    ctx.strokeStyle = 'rgba(148, 130, 104, 0.2)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, width - 6, height - 6);
+  }
   ctx.restore();
 }
 
@@ -2006,7 +2010,7 @@ function drawDynamicSettingBackdrop(
   }
 
   if (setting === 'minimal_paper') {
-    // Editorial archival frame + warm sunlit focal circle strictly below upper text zone
+    // Open paper: only a warm sunlit glow behind the hero (no frame, box or arc lines around the animation)
     drawWatercolorGlow(
       ctx,
       width * 0.5,
@@ -2014,17 +2018,6 @@ function drawDynamicSettingBackdrop(
       180 * scaleFactor * pulse,
       hexToRgba(accentHex, 0.22),
     );
-    ctx.strokeStyle = 'rgba(24, 24, 27, 0.16)';
-    ctx.lineWidth = 1.4 * scaleFactor;
-    const padX = width * 0.1;
-    const padTop = Math.max(height * 0.415, visualTopY);
-    ctx.strokeRect(padX, padTop, width - padX * 2, groundY - padTop + 18 * scaleFactor);
-    // Delicate sun-arc inside frame
-    ctx.strokeStyle = hexToRgba(accentHex, 0.42);
-    ctx.lineWidth = 1.8 * scaleFactor;
-    ctx.beginPath();
-    ctx.arc(width * 0.5, groundY - 120 * scaleFactor, 96 * scaleFactor, Math.PI * 1.08, Math.PI * 1.92);
-    ctx.stroke();
   } else if (setting === 'tea_room') {
     // Shoji lattice screens left & right + hanging paper lantern strictly below upper text zone
     const screenTop = Math.max(height * 0.42, visualTopY);
@@ -3060,7 +3053,8 @@ export function drawAnimatedSketchScene(
         ? (timeSec % 6.5) / 6.5
         : 0.45;
 
-  drawPaperBackground(ctx, width, height, rand, darkMode);
+  // No border lines around animated video scenes: the character floats on open paper
+  drawPaperBackground(ctx, width, height, rand, darkMode, false);
 
   const scaleFactor = Math.min(width / 720, height / 1280);
   const centerX = width / 2;

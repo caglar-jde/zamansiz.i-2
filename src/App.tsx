@@ -71,6 +71,7 @@ import {SocialPublishCopyPanel} from './components/SocialPublishCopyPanel';
 import {MusicClipPicker, type MusicTrackAnalysis} from './components/MusicClipPicker';
 import {GoogleDrivePanel} from './components/GoogleDrivePanel';
 import {ReelsSafeZoneOverlay} from './components/ReelsSafeZoneOverlay';
+import {formatDeployTime, useRenderDeployInfo} from './hooks/useRenderDeployInfo';
 import {AudioMixControls} from './components/AudioMixControls';
 import {
   VideoArchiveSection,
@@ -1601,6 +1602,8 @@ export default function App() {
   const [jamendoConfigured, setJamendoConfigured] = useState<boolean | null>(null);
   const [isLoadingJamendo, setIsLoadingJamendo] = useState<boolean>(false);
   const [jamendoError, setJamendoError] = useState<string | null>(null);
+  // Jamendo panel is an accordion: collapsed by default, opens on click
+  const [showJamendoPanel, setShowJamendoPanel] = useState<boolean>(false);
   // Instagram-style 75 s section of the chosen library track (null = app's suggestion)
   const [musicClipStartSec, setMusicClipStartSec] = useState<number | null>(null);
   const [musicAnalysis, setMusicAnalysis] = useState<MusicTrackAnalysis | null>(null);
@@ -1680,6 +1683,8 @@ export default function App() {
     }
   }, []);
 
+  // "Son güncelleme": read live from Render via /api/deploy-info
+  const deployInfo = useRenderDeployInfo();
   const [ttsQuota, setTtsQuota] = useState<TtsQuotaSnapshot>(() => {
     try {
       const raw = window.localStorage.getItem(TTS_QUOTA_STORAGE_KEY);
@@ -7125,6 +7130,20 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            {deployInfo?.source === 'render' && (
+              <div
+                data-testid="header-last-updated"
+                title={`Render'daki son güncelleme: ${formatDeployTime(deployInfo.updatedAt, true)}${
+                  deployInfo.deploy?.commit ? ` · sürüm ${deployInfo.deploy.commit}` : ''
+                }${deployInfo.deploy?.commitMessage ? ` · ${deployInfo.deploy.commitMessage}` : ''}`}
+                className="hidden lg:flex flex-col items-end leading-tight text-[10px] text-[#3D3832]/80 whitespace-nowrap"
+              >
+                <span>Son güncelleme (Render)</span>
+                <span className="font-mono text-[11px] font-medium text-[#221F1C] tabular-nums">
+                  {formatDeployTime(deployInfo.updatedAt)}
+                </span>
+              </div>
+            )}
             <PWAInstallButton />
             <div
               data-testid="header-tts-quota"
@@ -9413,24 +9432,55 @@ export default function App() {
                       {/* Jamendo: curated contemplative Creative Commons music matched to topic & voiceover pacing */}
                       <div
                         data-testid="jamendo-music-panel"
-                        className="mt-3 rounded-xl border border-stone-200 bg-[#FAF7F0] p-3.5"
+                        className="mt-3 rounded-xl border border-stone-200 bg-[#FAF7F0] overflow-hidden"
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          aria-expanded={showJamendoPanel}
+                          aria-controls="jamendo-music-panel-body"
+                          onClick={() => setShowJamendoPanel((prev) => !prev)}
+                          className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors hover:bg-stone-100/70 cursor-pointer"
+                        >
                           <div className="min-w-0 flex-1">
-                            <p className="text-xs font-semibold text-stone-900">
-                              Jamendo · Konuya Uygun Enstrümantal Müzikler (Creative Commons)
-                            </p>
-                            <p className="text-[11px] text-stone-500">
-                              Yalnızca anlatım konseptine uyan yavaş/orta tempolu piyano, çello, ambient ve zen kayıtları sıralanır; hızlı/pop/metal, sözlü ve ND parçalar filtrelenir.
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-semibold text-stone-900">
+                                Jamendo · Konuya Uygun Enstrümantal Müzikler (Creative Commons)
+                              </p>
+                              {selectedOnlineTrack &&
+                                (selectedOnlineTrack as Partial<JamendoTrack>).source === 'jamendo' &&
+                                musicEnabled &&
+                                !customMusicTrack && (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950">
+                                    Aktif: {selectedOnlineTrack.title}
+                                  </span>
+                                )}
+                              {isLoadingJamendo && (
+                                <span className="text-[11px] text-amber-800 whitespace-nowrap">
+                                  Aranıyor...
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-stone-500">
+                              {showJamendoPanel
+                                ? 'Yalnızca anlatım konseptine uyan yavaş/orta tempolu piyano, çello, ambient ve zen kayıtları sıralanır; hızlı/pop/metal, sözlü ve ND parçalar filtrelenir.'
+                                : 'Konuya uygun Jamendo parçalarını, aramayı ve filtreleri görmek için tıkla.'}
                             </p>
                           </div>
-                          {isLoadingJamendo && (
-                            <span className="text-[11px] text-amber-800 whitespace-nowrap">
-                              Aranıyor...
-                            </span>
-                          )}
-                        </div>
+                          <span className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 shrink-0">
+                            <span>{showJamendoPanel ? 'Gizle' : 'Detayları Gör'}</span>
+                            {showJamendoPanel ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                        </button>
 
+                        <div
+                          id="jamendo-music-panel-body"
+                          hidden={!showJamendoPanel}
+                          className="border-t border-stone-200/80 px-3.5 pb-3.5"
+                        >
                         {jamendoConfigured === false ? (
                           <p className="mt-2.5 rounded-lg border border-amber-700/30 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
                             Jamendo bağlantısı için sunucuda <span className="font-mono">JAMENDO_CLIENT_ID</span> tanımlı olmalı. Bilgisayarda <span className="font-mono">.env</span> dosyasına, canlı sitede Render &gt; Environment kısmına ekleyip sunucuyu yeniden başlat.
@@ -9691,6 +9741,7 @@ export default function App() {
                               )}
                           </>
                         )}
+                        </div>
                       </div>
 
                       {/* Collapsible Live Online Royalty-Free Popular Reels Music Catalog */}
@@ -10871,11 +10922,13 @@ export default function App() {
                           <>
                             {/* Unified upper text zone (14.2%–36.5%): strictly bounded above the 41% visual stage */}
                             <div
-                              className={`pointer-events-none absolute inset-x-0 top-[14.2%] max-h-[22.3%] overflow-hidden px-4 pt-1 pb-2 text-center ${
-                                isDarkFrame
-                                  ? 'bg-gradient-to-b from-[#141312]/65 via-[#141312]/35 to-transparent'
-                                  : 'bg-gradient-to-b from-[#F5F0E6]/70 via-[#F5F0E6]/35 to-transparent'
-                              }`}
+                              className="pointer-events-none absolute inset-x-0 top-[14.2%] max-h-[22.3%] overflow-hidden px-4 pt-1 pb-2 text-center"
+                              style={{
+                                // Scrim fades in from fully transparent (like the MP4 export) so no hard frame line appears at its top edge
+                                backgroundImage: isDarkFrame
+                                  ? 'linear-gradient(to bottom, rgba(20,19,18,0) 0%, rgba(20,19,18,0.6) 22%, rgba(20,19,18,0.35) 70%, rgba(20,19,18,0) 100%)'
+                                  : 'linear-gradient(to bottom, rgba(245,240,230,0) 0%, rgba(245,240,230,0.66) 22%, rgba(245,240,230,0.38) 70%, rgba(245,240,230,0) 100%)',
+                              }}
                             >
                               {shortChapter && (
                                 <div className="mb-2 flex items-center justify-center gap-2 px-1">
@@ -10978,10 +11031,10 @@ export default function App() {
                               </div>
                             </div>
 
-                            {/* @zamansiz.i anchored inside Instagram Reels bottom safe zone */}
-                            <div className="pointer-events-none absolute inset-x-0 bottom-[18.2%] text-center">
+                            {/* @zamansiz.i centred at 86.8% (REELS_FRAME_LAYOUT.BRAND_HANDLE_Y_RATIO): lowest spot still visible on Reels/Shorts */}
+                            <div className="pointer-events-none absolute inset-x-0 top-[86.8%] -translate-y-1/2 text-center leading-none">
                               <span
-                                className={`font-mono text-[10px] font-medium tracking-[0.14em] ${
+                                className={`font-mono text-[10px] leading-none font-medium tracking-[0.14em] ${
                                   isDarkFrame
                                     ? 'text-[#F5F0E6]/60 drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]'
                                     : 'text-[#3D3832]/80 drop-shadow-[0_1px_2px_rgba(245,240,230,0.8)]'
@@ -11994,7 +12047,36 @@ export default function App() {
 
       <footer className="border-t border-[#221F1C]/12 py-8">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-6 text-xs text-[#3D3832] sm:flex-row">
-          <p>Zamansız&apos;ı (@zamansiz.i) · Dinamik Konulu 9:16 Reels/Shorts Stüdyosu</p>
+          <div className="flex flex-col items-center gap-1 sm:items-start">
+            <p>Zamansız&apos;ı (@zamansiz.i) · Dinamik Konulu 9:16 Reels/Shorts Stüdyosu</p>
+            {deployInfo && (
+              <p
+                data-testid="footer-last-updated"
+                title={deployInfo.source === 'render' ? formatDeployTime(deployInfo.updatedAt, true) : deployInfo.message}
+                className="text-[#3D3832]/75"
+              >
+                Son güncelleme (Render):{' '}
+                {deployInfo.source === 'render' ? (
+                  <>
+                    <span className="font-mono tabular-nums text-[#221F1C]">
+                      {formatDeployTime(deployInfo.updatedAt)}
+                    </span>
+                    {deployInfo.deploy?.commit && (
+                      <span className="font-mono text-[#3D3832]/60"> · sürüm {deployInfo.deploy.commit}</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-[#3D3832]/60">
+                    {deployInfo.reason === 'not_on_render'
+                      ? 'yerel sunucuda gösterilmez'
+                      : deployInfo.reason === 'missing_api_key'
+                        ? 'RENDER_API_KEY tanımlı değil'
+                        : 'Render verisi alınamadı'}
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
           <p>
             Senaryo ve dış ses yapay zekâ ile, altyapı müzikleri tarayıcı ses
             motoruyla üretilir.
