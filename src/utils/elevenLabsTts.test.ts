@@ -42,7 +42,8 @@ test('unknown or removed preset falls back to Adam and distinct male voices reso
 });
 
 test('voice settings keep Turkish pronunciation stable and bilingual maps to tr', () => {
-  assert.ok(ELEVENLABS_VOICE_SETTINGS.stability >= 0.75 && ELEVENLABS_VOICE_SETTINGS.stability <= 1);
+  // 0.8 gave Adam a foreign accent in Turkish; the voices' default 0.5 did not
+  assert.equal(ELEVENLABS_VOICE_SETTINGS.stability, 0.5);
   assert.ok(ELEVENLABS_VOICE_SETTINGS.similarity_boost >= 0 && ELEVENLABS_VOICE_SETTINGS.similarity_boost <= 1);
   assert.equal(resolveElevenLabsLanguageCode('tr'), 'tr');
   assert.equal(resolveElevenLabsLanguageCode('bilingual'), 'tr');

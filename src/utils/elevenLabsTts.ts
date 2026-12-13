@@ -8,15 +8,20 @@ export const ELEVENLABS_MODEL_ID = 'eleven_v4';
 export const ELEVENLABS_OUTPUT_FORMAT = 'mp3_44100_128';
 
 /**
- * Higher stability prevents English-trained premade voices (like Adam) from
- * randomly drawling or over-stretching Turkish vowels (e.g. "Aynaya" -> "Aynaaaya"),
- * while keeping [whispers] tags and natural cadence intact.
+ * The voices' own defaults (stability 0.5). Raising stability to 0.8 (12 Dec) made the
+ * English-native premade voices (Adam) read Turkish with an audible foreign accent; with
+ * 0.5 Adam read Turkish accent-free and still followed [whispers] (checked against the
+ * account's generation history).
  */
 export const ELEVENLABS_VOICE_SETTINGS = {
-  stability: 0.8,
+  stability: 0.5,
   similarity_boost: 0.75,
 } as const;
 
+/**
+ * Used only in the cache key. Not sent to ElevenLabs any more: forcing language_code
+ * arrived together with the accent; the model detects Turkish from the text by itself.
+ */
 export function resolveElevenLabsLanguageCode(
   language?: 'tr' | 'en' | 'bilingual',
 ): 'tr' | 'en' {

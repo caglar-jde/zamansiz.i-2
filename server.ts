@@ -2162,7 +2162,7 @@ async function startServer() {
         body: JSON.stringify({
           text,
           model_id: ELEVENLABS_MODEL_ID,
-          language_code: resolveElevenLabsLanguageCode(language),
+          // No language_code: the model detects Turkish itself (forcing it came with the accent)
           voice_settings: ELEVENLABS_VOICE_SETTINGS,
         }),
       },
@@ -2321,7 +2321,7 @@ async function startServer() {
           const hash = crypto
             .createHash('sha256')
             .update(
-              `eleven-v2|${ELEVENLABS_MODEL_ID}|${ELEVENLABS_VOICE_SETTINGS.stability}|${elVoice.voiceId}|${resolveElevenLabsLanguageCode(speechLanguage)}|${requestText}`,
+              `eleven-v3|${ELEVENLABS_MODEL_ID}|${ELEVENLABS_VOICE_SETTINGS.stability}|${elVoice.voiceId}|${resolveElevenLabsLanguageCode(speechLanguage)}|${requestText}`,
             )
             .digest('hex');
           const cachePath = path.join(
