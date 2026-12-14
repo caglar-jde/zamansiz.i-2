@@ -138,3 +138,135 @@ test('mergeLocalAndDriveArchiveEntries deduplicates by id and sorts newest-first
   assert.equal(merged[2].id, '100');
   assert.equal(merged[2].syncedToDrive, false);
 });
+
+test('hasUsableSceneAudios detects missing or ephemeral blob audios and accepts complete portable audios', async () => {
+  const {hasUsableSceneAudios} = await import('./videoArchiveDb');
+  const base = {
+    topic: 'Test',
+    videoTitle: 'Test',
+    videoSubtitle: '',
+    category: 'hayat_dersi',
+    visualDensity: 'dynamic',
+    languageMode: 'tr',
+    includeIntroOutro: false,
+    outroDurationSec: 8.5,
+    musicGenre: 'ambient',
+    musicEnabled: true,
+    musicVolume: 0.2,
+    synthBpm: 80,
+    synthCutoff: 1200,
+    includeDrums: false,
+    selectedPresetId: 'adam',
+    voiceEnabled: true,
+    voiceVolume: 1,
+    customReelsCaption: '',
+    customCarouselCaption: '',
+    customHashtagsText: '',
+    customReflectionQuestion: '',
+    scenes: [
+      {id: 1, code: 'S1', title: '1', timecode: '', durationSec: 5, caption: 'A', voiceover: 'Birinci sahne', motionNote: '', moodColor: '#000'},
+      {id: 2, code: 'S2', title: '2', timecode: '', durationSec: 5, caption: 'B', voiceover: 'İkinci sahne', motionNote: '', moodColor: '#000'},
+    ],
+  } as unknown as ArchivedVideoSnapshot;
+
+  assert.equal(hasUsableSceneAudios(base), false);
+  assert.equal(
+    hasUsableSceneAudios({
+      ...base,
+      sceneAudios: {1: 'data:audio/mpeg;base64,AAA', 2: 'blob:http://localhost/dead'},
+    }),
+    false,
+  );
+  assert.equal(
+    hasUsableSceneAudios({
+      ...base,
+      sceneAudios: {
+        1: 'data:audio/mpeg;base64,AAA',
+        2: 'data:audio/wav;base64,BBB',
+      },
+    }),
+    true,
+  );
+  assert.equal(hasUsableSceneAudios({...base, voiceEnabled: false}), true);
+});
+
+test('mergeRestoredSnapshotAudios recovers Drive sceneAudios into an audio-less Firestore snapshot only for matching voiceovers', async () => {
+  const {mergeRestoredSnapshotAudios} = await import('./videoArchiveDb');
+  const firestoreSnap = {
+    topic: 'Test',
+    videoTitle: 'Test',
+    videoSubtitle: '',
+    category: 'hayat_dersi',
+    visualDensity: 'dynamic',
+    languageMode: 'tr',
+    includeIntroOutro: false,
+    outroDurationSec: 8.5,
+    musicGenre: 'ambient',
+    musicEnabled: true,
+    musicVolume: 0.2,
+    synthBpm: 80,
+    synthCutoff: 1200,
+    includeDrums: false,
+    selectedPresetId: 'adam',
+    voiceEnabled: true,
+    voiceVolume: 1,
+    customReelsCaption: '',
+    customCarouselCaption: '',
+    customHashtagsText: '',
+    customReflectionQuestion: '',
+    scenes: [
+      {id: 1, code: 'S1', title: '1', timecode: '', durationSec: 5, caption: 'A', voiceover: 'Aynı metin', motionNote: '', moodColor: '#000'},
+      {id: 2, code: 'S2', title: '2', timecode: '', durationSec: 5, caption: 'B', voiceover: 'Değişmiş metin', motionNote: '', moodColor: '#000'},
+    ],
+  } as unknown as ArchivedVideoSnapshot;
+
+  const driveSnap = {
+    ...firestoreSnap,
+    scenes: [
+      {id: 1, code: 'S1', title: '1', timecode: '', durationSec: 5, caption: 'A', voiceover: 'Aynı metin', motionNote: '', moodColor: '#000'},
+      {id: 2, code: 'S2', title: '2', timecode: '', durationSec: 5, caption: 'B', voiceover: 'Eski metin', motionNote: '', moodColor: '#000'},
+    ],
+    sceneAudios: {
+      1: 'data:audio/mpeg;base64,SUQz',
+      2: 'data:audio/mpeg;base64,OLD',
+    },
+  } as unknown as ArchivedVideoSnapshot;
+
+  const merged = mergeRestoredSnapshotAudios(firestoreSnap, driveSnap);
+  assert.deepEqual(merged.sceneAudios, {
+    1: 'data:audio/mpeg;base64,SUQz',
+  });
+});
+
+test('mergeLocalAndDriveArchiveEntries keeps the newer exportedAt when an entry was updated today', () => {
+  const local: ArchivedTopicEntry[] = [
+    {
+      id: 'entry-updated',
+      topic: 'Zamanın İflâsı',
+      category: 'filozof',
+      visualDensity: 'dynamic',
+      exportedAt: '2026-12-14T11:15:00.000Z',
+      hasVideoBlob: true,
+      hasSnapshot: true,
+      syncedToDrive: true,
+    },
+  ];
+  const staleRemote: ArchivedTopicEntry[] = [
+    {
+      id: 'entry-updated',
+      topic: 'Zamanın İflâsı',
+      category: 'filozof',
+      visualDensity: 'dynamic',
+      exportedAt: '2026-12-13T10:00:00.000Z',
+      hasVideoBlob: false,
+      hasSnapshot: true,
+      syncedToDrive: true,
+    },
+  ];
+
+  const merged = mergeLocalAndDriveArchiveEntries(local, staleRemote);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].exportedAt, '2026-12-14T11:15:00.000Z');
+});
+
+

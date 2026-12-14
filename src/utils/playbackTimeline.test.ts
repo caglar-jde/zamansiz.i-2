@@ -286,6 +286,82 @@ test('opening intro bed fades in softly below base volume and Scene 05 keeps bac
   );
 });
 
+test('Direct Hook mode (includeIntro: false, includeOutro: true) starts at Scene 1 and preserves Outro swell', async () => {
+  const {resolveIntroOutroFlags, resolvePlayStartState} = await import(
+    './playbackTimeline'
+  );
+
+  assert.deepEqual(resolveIntroOutroFlags({}), {
+    includeIntro: false,
+    includeOutro: true,
+  });
+  assert.deepEqual(resolveIntroOutroFlags({includeIntroOutro: true}), {
+    includeIntro: true,
+    includeOutro: true,
+  });
+  assert.deepEqual(
+    resolveIntroOutroFlags({
+      includeIntroOutro: true,
+      includeIntro: false,
+      includeOutro: true,
+    }),
+    {includeIntro: false, includeOutro: true},
+  );
+
+  const tl = buildVideoTimeline({
+    scenes: FIVE_SCENES,
+    includeIntro: false,
+    includeOutro: true,
+    outroDurationSec: 8.5,
+  });
+
+  assert.equal(tl.segments.length, 6);
+  assert.equal(tl.segments[0].kind, 'scene');
+  assert.equal(tl.segments[0].startSec, 0);
+  assert.equal(tl.introEndSec, 0);
+  assert.equal(tl.segments[5].kind, 'outro');
+  assert.equal(tl.segments[5].durationSec, 8.5);
+  assert.ok(Math.abs(tl.totalDurationSec - 46.5) < 1e-6);
+
+  // Opening music fades in softly (matching Intro mode) and reaches full base volume at 2.8s
+  const points = computeMusicEnvelopePoints({
+    timeline: tl,
+    baseMusicVolume: 0.2,
+    musicEnabled: true,
+  });
+  const earlyHookVol = evaluateMusicEnvelopeAt(points, 0.5);
+  assert.ok(
+    earlyHookVol < 0.2 * 0.35,
+    `Expected gentle opening fade at 0.5s in Direct Hook mode, got ${earlyHookVol}`,
+  );
+  assert.ok(Math.abs(evaluateMusicEnvelopeAt(points, 2.8) - 0.2) < 1e-4);
+  assert.ok(evaluateMusicEnvelopeAt(points, tl.outroStartSec! + 2.5) > 0.35);
+
+  // Pressing Play after completion rewinds to Scene 1 (not Intro) when Intro is off
+  const replay = resolvePlayStartState({
+    previewPhase: 'outro',
+    activeSceneIndex: 4,
+    sceneCount: 5,
+    includeIntro: false,
+    includeOutro: true,
+    hasPlaybackCompleted: true,
+  });
+  assert.equal(replay.nextPhase, 'scene');
+  assert.equal(replay.nextSceneIndex, 0);
+
+  // Manually selecting Outro still plays Outro when Outro is enabled and Intro is disabled
+  const manualOutro = resolvePlayStartState({
+    previewPhase: 'outro',
+    activeSceneIndex: 4,
+    sceneCount: 5,
+    includeIntro: false,
+    includeOutro: true,
+    hasPlaybackCompleted: false,
+  });
+  assert.equal(manualOutro.nextPhase, 'outro');
+});
+
+
 
 
 

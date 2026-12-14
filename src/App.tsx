@@ -79,7 +79,11 @@ import {
 } from './components/VideoArchiveSection';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {
+  ZAMANSIZ_ARCHIVE_JSON_SUFFIX,
   ZAMANSIZ_DRIVE_TARGET_FOLDER_ID,
+  buildDriveProjectFolderName,
+  findMatchingDriveFileForUpdate,
+  type ActiveDriveProjectContext,
   type SavedDriveProjectPayload,
 } from './utils/googleDriveUtils';
 import type {User as FirebaseAuthUser} from 'firebase/auth';
@@ -93,6 +97,7 @@ import {
   googleDriveSignIn,
   initGoogleDriveAuth,
   listDriveArchiveEntries,
+  listDriveFolderChildren,
   loadDriveArchiveSnapshot,
   logoutGoogleDrive,
   saveArchiveEntryToDrive,
@@ -115,7 +120,10 @@ import {
 import {
   deleteArchivedVideoRecord,
   getArchivedVideoRecord,
+  hasUsableSceneAudios,
   mergeLocalAndDriveArchiveEntries,
+  mergeRestoredSnapshotAudios,
+  sanitizeSceneAudiosMap,
   saveArchivedVideoRecord,
   triggerArchiveBlobDownload,
   type ArchivedTopicEntry,
@@ -128,6 +136,7 @@ import {
   INTRO_FADE_IN_SEC,
   OUTRO_FADE_OUT_SEC,
   OUTRO_SWELL_RAMP_SEC,
+  resolveIntroOutroFlags,
   resolvePlayStartState,
 } from './utils/playbackTimeline';
 import {
@@ -1450,13 +1459,14 @@ export default function App() {
     }
   }, [archivedTopics]);
 
-  // Preview & UI State (Intro -> 5 Scenes -> Outro with music swell)
-  const [includeIntroOutro, setIncludeIntroOutro] = useState<boolean>(true);
+  // Preview & UI State (Default: Direct Hook -> 5 Scenes -> Outro with music swell)
+  const [includeIntro, setIncludeIntro] = useState<boolean>(false);
+  const [includeOutro, setIncludeOutro] = useState<boolean>(true);
   const [outroDurationSec, setOutroDurationSec] = useState<6 | 8.5 | 11>(
     DEFAULT_OUTRO_DURATION_SEC as 8.5,
   );
   const [previewPhase, setPreviewPhase] = useState<'intro' | 'scene' | 'outro'>(
-    'intro',
+    'scene',
   );
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -1476,6 +1486,17 @@ export default function App() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [draftRestoredAt, setDraftRestoredAt] = useState<string | null>(null);
   const hasHydratedDraftRef = useRef<boolean>(false);
+  const [activeDriveProject, setActiveDriveProject] =
+    useState<ActiveDriveProjectContext | null>(null);
+  const [activeDriveSyncAction, setActiveDriveSyncAction] = useState<
+    'idle' | 'update' | 'create'
+  >('idle');
+  const [activeDriveSyncProgress, setActiveDriveSyncProgress] = useState(0);
+  const [activeDriveSyncNotice, setActiveDriveSyncNotice] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+    folderLink?: string;
+  } | null>(null);
 
   // Linked 4:5 Carousel Post State (Cover + 5 Concise Insight Slides + Reflection Question Ending)
   const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
@@ -3911,10 +3932,13 @@ export default function App() {
     }
 
     const ctx = ensureAudioContext();
-    const isIntroStart = isPlaying && previewPhase === 'intro' && includeIntroOutro;
+    const isSoftOpeningStart =
+      isPlaying &&
+      ((previewPhase === 'intro' && includeIntro) ||
+        (!includeIntro && previewPhase === 'scene' && activeSceneIndex === 0));
     const startTargetVolume = isSoloMusicPreview
       ? MUSIC_SOLO_PREVIEW_VOLUME
-      : isIntroStart
+      : isSoftOpeningStart
         ? musicVolume * 0.72
         : musicVolume;
     synthPlayerRef.current?.start(
@@ -3926,7 +3950,7 @@ export default function App() {
         includeDrums,
         externalAudioUrl: activeExternalMusicUrl,
         startAtPeak: startMusicAtPeak,
-        fadeInSec: isIntroStart ? INTRO_FADE_IN_SEC : 0.45,
+        fadeInSec: isSoftOpeningStart ? INTRO_FADE_IN_SEC : 0.45,
         onPeakOffsetDetected: (offsetSec) => {
           setDetectedMusicPeakSec(offsetSec > 0 ? offsetSec : null);
         },
@@ -4032,7 +4056,7 @@ export default function App() {
 
     // 1. INTRO PHASE: narrator completely silent, music smoothly fades in
     if (previewPhase === 'intro') {
-      if (!includeIntroOutro) {
+      if (!includeIntro) {
         setPreviewPhase('scene');
         setActiveSceneIndex(0);
         return;
@@ -4064,7 +4088,7 @@ export default function App() {
 
     // 2. OUTRO PHASE: narrator stops completely; background music swells up and lingers, then fades out gently
     if (previewPhase === 'outro') {
-      if (!includeIntroOutro) {
+      if (!includeOutro) {
         setIsPlaying(false);
         return;
       }
@@ -4112,9 +4136,32 @@ export default function App() {
     }
 
     if (musicEnabled) {
-      // Keep background music steady at base musicVolume across all 5 scenes
-      // (including Scene 05) without dipping during the whispered punch word.
-      synthPlayerRef.current?.rampVolume(musicVolume, 0.35);
+      if (!includeIntro && activeSceneIndex === 0 && musicVolume > 0) {
+        // Mirror the exact same soft opening fade-in as Intro mode when starting directly on Scene 1
+        const midFadeSec = Math.min(
+          INTRO_FADE_IN_SEC,
+          DEFAULT_INTRO_DURATION_SEC * 0.72,
+        );
+        const tailRampSec = Math.max(
+          0.35,
+          DEFAULT_INTRO_DURATION_SEC - midFadeSec,
+        );
+        synthPlayerRef.current?.setVolumeImmediate(0.001, 0.02);
+        outroSwellTimerRef.current = window.setTimeout(() => {
+          if (!cancelled) {
+            synthPlayerRef.current?.rampVolume(musicVolume * 0.72, midFadeSec);
+          }
+        }, 40);
+        outroFadeTimerRef.current = window.setTimeout(() => {
+          if (!cancelled) {
+            synthPlayerRef.current?.rampVolume(musicVolume, tailRampSec);
+          }
+        }, Math.round(midFadeSec * 1000) + 40);
+      } else {
+        // Keep background music steady at base musicVolume across remaining scenes
+        // (including Scene 05) without dipping during the whispered punch word.
+        synthPlayerRef.current?.rampVolume(musicVolume, 0.35);
+      }
     }
 
     if (voiceGainRef.current) {
@@ -4127,7 +4174,7 @@ export default function App() {
       if (cancelled) return;
       setScenePlaybackProgress(1);
       if (activeSceneIndex >= scenes.length - 1) {
-        if (includeIntroOutro) {
+        if (includeOutro) {
           setPreviewPhase('outro');
         } else {
           setHasPlaybackCompleted(true);
@@ -4208,7 +4255,8 @@ export default function App() {
     isPlaying,
     previewPhase,
     activeSceneIndex,
-    includeIntroOutro,
+    includeIntro,
+    includeOutro,
     outroDurationSec,
     voiceEnabled,
     whisperFinalScene,
@@ -4253,7 +4301,14 @@ export default function App() {
       setMusicPreviewPlaying(false);
     }
     if (!isPlaying) {
-      if (voiceEnabled && staleVoiceSceneIds.length > 0 && !isGeneratingVoice) {
+      // Never silently burn paid/quota TTS credits (ElevenLabs / Gemini) when the
+      // user simply clicks Play — only auto-synthesize missing lines for 0-quota neural voice.
+      if (
+        voiceEnabled &&
+        staleVoiceSceneIds.length > 0 &&
+        !isGeneratingVoice &&
+        (selectedPreset.engineMode ?? 'auto') === 'neural_free'
+      ) {
         clearPendingSceneEditTimers();
         const staleTargets = scenes.filter((s) =>
           staleVoiceSceneIds.includes(s.id),
@@ -4275,7 +4330,8 @@ export default function App() {
         previewPhase,
         activeSceneIndex,
         sceneCount: scenes.length,
-        includeIntroOutro,
+        includeIntro,
+        includeOutro,
         hasPlaybackCompleted,
       });
       if (startDecision.nextPhase !== previewPhase) {
@@ -4805,7 +4861,8 @@ export default function App() {
       const baseScenesSec = scenes.reduce((acc, s) => acc + s.durationSec, 0) || 38;
       const totalSec =
         baseScenesSec +
-        (includeIntroOutro ? DEFAULT_INTRO_DURATION_SEC + outroDurationSec : 0);
+        (includeIntro ? DEFAULT_INTRO_DURATION_SEC : 0) +
+        (includeOutro ? outroDurationSec : 0);
       const blob = await renderDarkwaveTrackWav(totalSec, {
         genre: musicGenre,
         bpm: synthBpm,
@@ -4857,7 +4914,9 @@ export default function App() {
       languageMode,
       videoTitle,
       brandHandle: '@zamansiz.i',
-      includeIntroOutro,
+      includeIntroOutro: includeIntro && includeOutro,
+      includeIntro,
+      includeOutro,
       introDurationSec: DEFAULT_INTRO_DURATION_SEC,
       outroDurationSec,
       scenePauseSec,
@@ -4914,7 +4973,9 @@ export default function App() {
           category,
           visualDensity,
           languageMode,
-          includeIntroOutro,
+          includeIntroOutro: includeIntro && includeOutro,
+          includeIntro,
+          includeOutro,
           outroDurationSec,
           musicGenre,
           musicEnabled,
@@ -5117,7 +5178,10 @@ export default function App() {
       setCategory(snapshot.category);
       setVisualDensity(normalizedDensity);
       setLanguageMode(snapshot.languageMode);
-      setIncludeIntroOutro(snapshot.includeIntroOutro);
+      const resolvedIntroOutro = resolveIntroOutroFlags(snapshot);
+      setIncludeIntro(resolvedIntroOutro.includeIntro);
+      setIncludeOutro(resolvedIntroOutro.includeOutro);
+      setPreviewPhase(resolvedIntroOutro.includeIntro ? 'intro' : 'scene');
       setOutroDurationSec(snapshot.outroDurationSec);
       setMusicGenre(snapshot.musicGenre);
       setMusicEnabled(snapshot.musicEnabled);
@@ -5158,12 +5222,13 @@ export default function App() {
       setScriptPreparedFlag(true);
       clearPendingSceneEditTimers();
 
-      if (snapshot.sceneAudios && Object.keys(snapshot.sceneAudios).length > 0) {
-        setSceneAudios(snapshot.sceneAudios);
+      const cleanRestoredAudios = sanitizeSceneAudiosMap(snapshot.sceneAudios);
+      if (Object.keys(cleanRestoredAudios).length > 0) {
+        setSceneAudios(cleanRestoredAudios);
         setVoicedSceneTexts(
           Object.fromEntries(
             renderedScenes
-              .filter((sc) => Boolean(snapshot.sceneAudios?.[sc.id]))
+              .filter((sc) => Boolean(cleanRestoredAudios[sc.id]))
               .map((sc) => [sc.id, sc.voiceover.trim()]),
           ),
         );
@@ -5511,7 +5576,67 @@ export default function App() {
 
     try {
       let record = await getArchivedVideoRecord(entry.id);
-      // Prefer Firestore Cloud Archive first — works immediately with ZERO Drive re-login!
+
+      // Firestore strips audio data URLs (1 MiB doc limit), whereas Google Drive `.archive.json`
+      // preserves the full sceneAudios. Whenever local snapshot is missing OR lacks usable sceneAudios
+      // for a Drive-backed entry, fetch from Drive FIRST so editing never re-spends TTS credits!
+      const needsDriveAudioOrSnapshot =
+        (!record?.snapshot || !hasUsableSceneAudios(record.snapshot)) &&
+        Boolean(entry.driveSnapshotFileId || entry.driveFolderId);
+
+      if (needsDriveAudioOrSnapshot) {
+        let token = getGoogleDriveAccessToken();
+        if (!token) {
+          token = await handleDriveArchiveSignIn();
+        }
+        if (token) {
+          setArchiveStatusNote(
+            `"${entry.videoTitle || entry.topic}" sahne kurgusu ve mevcut seslendirmeleri Google Drive'dan indiriliyor...`,
+          );
+          let snapshotFileId = entry.driveSnapshotFileId;
+          if (
+            !snapshotFileId &&
+            entry.driveFolderId &&
+            entry.driveFolderId !== ZAMANSIZ_DRIVE_TARGET_FOLDER_ID
+          ) {
+            const folderChildren = await listDriveFolderChildren(
+              token,
+              entry.driveFolderId,
+            ).catch(() => []);
+            snapshotFileId = findMatchingDriveFileForUpdate(folderChildren, {
+              suffix: ZAMANSIZ_ARCHIVE_JSON_SUFFIX,
+            });
+          }
+          if (snapshotFileId) {
+            const drivePayload = await loadDriveArchiveSnapshot(
+              token,
+              snapshotFileId,
+            );
+            if (drivePayload?.snapshot) {
+              const mergedSnapshot = record?.snapshot
+                ? mergeRestoredSnapshotAudios(
+                    record.snapshot,
+                    drivePayload.snapshot,
+                  )
+                : drivePayload.snapshot;
+              await saveArchivedVideoRecord({
+                id: entry.id,
+                savedAt: entry.exportedAt,
+                videoBlob: record?.videoBlob,
+                snapshot: mergedSnapshot,
+              });
+              record = {
+                id: entry.id,
+                savedAt: entry.exportedAt,
+                videoBlob: record?.videoBlob,
+                snapshot: mergedSnapshot,
+              };
+            }
+          }
+        }
+      }
+
+      // Fallback to Firestore Cloud Archive if snapshot is still missing (e.g. cloud-only entry)
       if (!record?.snapshot && getCurrentGoogleDriveUser()?.uid) {
         const cloudSnap = await getFirestoreArchiveSnapshot(entry.id).catch(
           () => null,
@@ -5532,40 +5657,36 @@ export default function App() {
         }
       }
 
-      if (!record?.snapshot && entry.driveSnapshotFileId) {
-        let token = getGoogleDriveAccessToken();
-        if (!token) {
-          token = await handleDriveArchiveSignIn();
-        }
-        if (token) {
-          setArchiveStatusNote(
-            `"${entry.videoTitle || entry.topic}" sahne kurgusu Google Drive'dan indiriliyor...`,
-          );
-          const drivePayload = await loadDriveArchiveSnapshot(
-            token,
-            entry.driveSnapshotFileId,
-          );
-          if (drivePayload?.snapshot) {
-            await saveArchivedVideoRecord({
-              id: entry.id,
-              savedAt: entry.exportedAt,
-              videoBlob: record?.videoBlob,
-              snapshot: drivePayload.snapshot,
-            });
-            record = {
-              id: entry.id,
-              savedAt: entry.exportedAt,
-              videoBlob: record?.videoBlob,
-              snapshot: drivePayload.snapshot,
-            };
-          }
-        }
-      }
-
       if (record?.snapshot) {
         restoreArchivedSnapshot(record.snapshot);
+        const restoredAudioCount = Object.keys(
+          sanitizeSceneAudiosMap(record.snapshot.sceneAudios),
+        ).length;
+        if (
+          entry.driveFolderId &&
+          entry.driveFolderId !== ZAMANSIZ_DRIVE_TARGET_FOLDER_ID
+        ) {
+          setActiveDriveProject({
+            folderId: entry.driveFolderId,
+            folderName:
+              entry.driveFolderName ||
+              buildDriveProjectFolderName(
+                entry.videoTitle || entry.topic,
+                entry.exportedAt,
+              ),
+            folderLink: `https://drive.google.com/drive/folders/${entry.driveFolderId}`,
+            archiveEntryId: entry.id,
+            originalTitle: entry.videoTitle || entry.topic,
+            loadedAt: new Date().toISOString(),
+          });
+          setActiveDriveSyncNotice(null);
+        } else {
+          setActiveDriveProject(null);
+        }
         setArchiveStatusNote(
-          `"${entry.videoTitle || entry.topic}" projesi tüm sahne ve ses ayarlarıyla düzenleme alanına yüklendi.`,
+          restoredAudioCount > 0
+            ? `"${entry.videoTitle || entry.topic}" projesi tüm sahne ve mevcut seslendirmeleriyle (${restoredAudioCount} sahne) yüklendi — ses metnini değiştirmediğiniz sürece yeniden kredi harcanmaz.`
+            : `"${entry.videoTitle || entry.topic}" projesi sahne ayarlarıyla düzenleme alanına yüklendi.`,
         );
         openWorkspaceTab('scenes');
       } else {
@@ -5783,6 +5904,8 @@ export default function App() {
           videoTitle: snap.videoTitle,
           brandHandle: '@zamansiz.i',
           includeIntroOutro: snap.includeIntroOutro,
+          includeIntro: snap.includeIntro,
+          includeOutro: snap.includeOutro,
           introDurationSec: DEFAULT_INTRO_DURATION_SEC,
           outroDurationSec: snap.outroDurationSec,
           scenePauseSec: snap.scenePauseSec ?? 0.55,
@@ -6025,7 +6148,9 @@ export default function App() {
       category,
       visualDensity,
       languageMode,
-      includeIntroOutro,
+      includeIntroOutro: includeIntro && includeOutro,
+      includeIntro,
+      includeOutro,
       outroDurationSec,
       musicGenre,
       musicEnabled,
@@ -6093,7 +6218,7 @@ export default function App() {
         normalizeTopicKey(item.topic) === exportedKey,
     );
     const entryId = existingMatch?.id ?? `${Date.now()}`;
-    const savedAtIso = existingMatch?.exportedAt ?? new Date().toISOString();
+    const savedAtIso = new Date().toISOString();
     const existingRecord = existingMatch
       ? await getArchivedVideoRecord(existingMatch.id)
       : null;
@@ -6103,12 +6228,15 @@ export default function App() {
       savedAt: savedAtIso,
       videoBlob: existingRecord?.videoBlob,
       carouselZipBlob: zipBlob,
-      snapshot: existingRecord?.snapshot ?? snapshot,
+      snapshot,
     });
 
     const updatedEntry: ArchivedTopicEntry = existingMatch
       ? {
           ...existingMatch,
+          topic: snapshot.topic,
+          videoTitle: exportedTopicTitle,
+          exportedAt: savedAtIso,
           hasCarouselZip: true,
           carouselSlideCount: carouselSlides.length,
           hasSnapshot: true,
@@ -6129,10 +6257,12 @@ export default function App() {
         };
 
     setArchivedTopics((prev) => {
-      if (existingMatch) {
-        return prev.map((item) => (item.id === entryId ? updatedEntry : item));
-      }
-      return [updatedEntry, ...prev];
+      const next = existingMatch
+        ? prev.map((item) => (item.id === entryId ? updatedEntry : item))
+        : [updatedEntry, ...prev];
+      return [...next].sort(
+        (a, b) => (Date.parse(b.exportedAt) || 0) - (Date.parse(a.exportedAt) || 0),
+      );
     });
 
     const cloudUid = getCurrentGoogleDriveUser()?.uid ?? null;
@@ -6378,7 +6508,10 @@ export default function App() {
     if (saved.wizardStep === 4) {
       openWorkspaceTab('scenes');
     }
-    setIncludeIntroOutro(saved.includeIntroOutro);
+    const resolvedSavedIntroOutro = resolveIntroOutroFlags(saved);
+    setIncludeIntro(resolvedSavedIntroOutro.includeIntro);
+    setIncludeOutro(resolvedSavedIntroOutro.includeOutro);
+    setPreviewPhase(resolvedSavedIntroOutro.includeIntro ? 'intro' : 'scene');
     setOutroDurationSec(saved.outroDurationSec);
     setMusicGenre(saved.musicGenre);
     setMusicEnabled(saved.musicEnabled);
@@ -6429,7 +6562,9 @@ export default function App() {
         visualDensity,
         languageMode,
         wizardStep,
-        includeIntroOutro,
+        includeIntroOutro: includeIntro && includeOutro,
+        includeIntro,
+        includeOutro,
         outroDurationSec,
         musicGenre,
         musicEnabled,
@@ -6478,7 +6613,8 @@ export default function App() {
     visualDensity,
     languageMode,
     wizardStep,
-    includeIntroOutro,
+    includeIntro,
+    includeOutro,
     outroDurationSec,
     musicGenre,
     musicEnabled,
@@ -6500,9 +6636,197 @@ export default function App() {
     scenes,
   ]);
 
+  const handleSyncActiveDriveProject = async (mode: 'update' | 'create') => {
+    setIsPlaying(false);
+    setMusicPreviewPlaying(false);
+    synthPlayerRef.current?.stop();
+    setActiveDriveSyncNotice(null);
+    setExportError(null);
+    setActiveDriveSyncAction(mode);
+    setActiveDriveSyncProgress(0);
+
+    try {
+      let token = getGoogleDriveAccessToken();
+      if (!token) {
+        token = await handleDriveArchiveSignIn();
+      }
+      if (!token) {
+        setActiveDriveSyncNotice({
+          kind: 'error',
+          message: "Google Drive'a bağlanmadan işlem tamamlanamadı.",
+        });
+        return;
+      }
+
+      const videoBlob = await buildReelsVideoBlob((pct) =>
+        setActiveDriveSyncProgress(pct),
+      );
+      const snapshot = buildCurrentArchiveSnapshot();
+      const exportedTopicTitle = (
+        videoTitle ||
+        topicInput ||
+        DEFAULT_KINTSUGI_TOPIC
+      ).trim();
+      const nowIso = new Date().toISOString();
+
+      const linkedEntry =
+        mode === 'update' && activeDriveProject
+          ? archivedTopics.find(
+              (item) =>
+                (activeDriveProject.archiveEntryId &&
+                  item.id === activeDriveProject.archiveEntryId) ||
+                item.driveFolderId === activeDriveProject.folderId,
+            )
+          : undefined;
+
+      const isUpdate = mode === 'update' && Boolean(activeDriveProject?.folderId);
+      const entryId = isUpdate
+        ? linkedEntry?.id ?? activeDriveProject?.archiveEntryId ?? `${Date.now()}`
+        : `${Date.now()}`;
+
+      const baseEntry: ArchivedTopicEntry = isUpdate
+        ? {
+            ...(linkedEntry ?? {
+              id: entryId,
+              topic: snapshot.topic,
+              videoTitle: exportedTopicTitle,
+              category,
+              visualDensity,
+              exportedAt: nowIso,
+            }),
+            id: entryId,
+            topic: snapshot.topic,
+            videoTitle: exportedTopicTitle,
+            category,
+            visualDensity,
+            exportedAt: nowIso,
+            hasVideoBlob: true,
+            hasSnapshot: true,
+            videoSizeBytes: videoBlob.size,
+            syncedToDrive: true,
+            driveFolderId: activeDriveProject!.folderId,
+          }
+        : {
+            id: entryId,
+            topic: snapshot.topic,
+            videoTitle: exportedTopicTitle,
+            category,
+            visualDensity,
+            exportedAt: nowIso,
+            hasVideoBlob: true,
+            hasSnapshot: true,
+            videoSizeBytes: videoBlob.size,
+            syncedToCloud: false,
+            syncedToDrive: false,
+          };
+
+      const syncedEntry = await saveArchiveEntryToDrive(token, {
+        entry: baseEntry,
+        snapshot,
+        videoBlob,
+        sceneFrames: scenes.map((s) => ({
+          code: s.code,
+          title: s.title,
+          dataUrl: s.image,
+        })),
+        mode: isUpdate ? 'update' : 'create',
+      });
+
+      const savedLocal = await saveArchivedVideoRecord({
+        id: entryId,
+        savedAt: nowIso,
+        videoBlob,
+        snapshot,
+      });
+
+      const finalEntry: ArchivedTopicEntry = {
+        ...syncedEntry,
+        exportedAt: nowIso,
+        hasVideoBlob: savedLocal,
+        hasSnapshot: true,
+      };
+
+      const currentCloudUid = getCurrentGoogleDriveUser()?.uid ?? null;
+      if (currentCloudUid) {
+        try {
+          await saveFirestoreArchiveEntry(currentCloudUid, finalEntry, snapshot);
+          await updateFirestoreArchiveDriveSync(
+            currentCloudUid,
+            finalEntry,
+            snapshot,
+          );
+          finalEntry.syncedToCloud = true;
+        } catch {
+          // Keep Drive update successful even if secondary cloud sync fails
+        }
+      }
+
+      setArchivedTopics((prev) => {
+        const exists = prev.some((item) => item.id === entryId);
+        const next = exists
+          ? prev.map((item) => (item.id === entryId ? finalEntry : item))
+          : [finalEntry, ...prev];
+        return [...next].sort(
+          (a, b) =>
+            (Date.parse(b.exportedAt) || 0) - (Date.parse(a.exportedAt) || 0),
+        );
+      });
+
+      const resolvedFolderId =
+        finalEntry.driveFolderId || activeDriveProject?.folderId || '';
+      const resolvedFolderName =
+        finalEntry.driveFolderName ||
+        (isUpdate
+          ? buildDriveProjectFolderName(exportedTopicTitle, nowIso)
+          : buildDriveProjectFolderName(exportedTopicTitle, nowIso));
+      const resolvedFolderLink = resolvedFolderId
+        ? `https://drive.google.com/drive/folders/${resolvedFolderId}`
+        : undefined;
+
+      if (resolvedFolderId) {
+        setActiveDriveProject({
+          folderId: resolvedFolderId,
+          folderName: resolvedFolderName,
+          folderLink: resolvedFolderLink!,
+          projectJsonFileId: isUpdate
+            ? activeDriveProject?.projectJsonFileId
+            : undefined,
+          archiveEntryId: entryId,
+          originalTitle: exportedTopicTitle,
+          loadedAt: nowIso,
+        });
+      }
+
+      setActiveDriveSyncNotice({
+        kind: 'success',
+        message: isUpdate
+          ? `Mevcut Drive kaydı ve klasör adı "${resolvedFolderName}" olarak güncellendi.`
+          : `Güncel tarihle yeni "${resolvedFolderName}" klasörüne sıfırdan kaydedildi.`,
+        folderLink: resolvedFolderLink,
+      });
+    } catch (err) {
+      if (err instanceof DriveUnauthorizedError) {
+        clearGoogleDriveAccessToken();
+        setDriveArchiveConnected(false);
+      }
+      setActiveDriveSyncNotice({
+        kind: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Google Drive işlemi tamamlanamadı.',
+      });
+    } finally {
+      setActiveDriveSyncAction('idle');
+      setActiveDriveSyncProgress(0);
+    }
+  };
+
   const handleResetStudioDraft = () => {
     clearStudioDraft();
     setDraftRestoredAt(null);
+    setActiveDriveProject(null);
+    setActiveDriveSyncNotice(null);
     setTopicInput('');
     setVideoTitle('');
     setVideoSubtitle('');
@@ -11055,16 +11379,15 @@ export default function App() {
                   </div>
                   <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-stone-200">
                     {(() => {
-                      const totalSteps = includeIntroOutro
-                        ? scenes.length + 2
-                        : scenes.length;
-                      const currentStep = !includeIntroOutro
-                        ? activeSceneIndex
-                        : previewPhase === 'intro'
+                      const introOffset = includeIntro ? 1 : 0;
+                      const totalSteps =
+                        introOffset + scenes.length + (includeOutro ? 1 : 0);
+                      const currentStep =
+                        previewPhase === 'intro'
                           ? 0
                           : previewPhase === 'outro'
-                            ? scenes.length + 1
-                            : activeSceneIndex + 1;
+                            ? introOffset + scenes.length
+                            : introOffset + activeSceneIndex;
                       const pct = Math.round(
                         ((currentStep + (isPlaying ? scenePlaybackProgress : 0)) /
                           Math.max(1, totalSteps)) *
@@ -11089,10 +11412,12 @@ export default function App() {
                   Dikey Akış Önizlemesi &amp; Video İndirme
                 </h2>
                 <p className="mt-3 max-w-xl text-sm leading-relaxed text-stone-600">
-                  Oynat’a bastığınızda marka açılışı (Intro), 5 sahnelik anlatım
-                  ve kapanış (Outro) kesintisiz akar. Anlatıcı sustuğu anda arka
-                  plan müziği yükselerek son sözün derinliğini taşır; aynı ses
-                  yükselişi Full HD (1080×1920) MP4 videoya da işlenir.
+                  {includeIntro
+                    ? 'Oynat’a bastığınızda marka açılışı (Intro), 5 sahnelik anlatım ve seçiliyse kapanış (Outro) kesintisiz akar.'
+                    : 'Video 0. saniyede direkt 1. sahnenin vurucu cümlesiyle (Hook) başlar; ilk 3 saniyede izleyiciyi kaybetmeden 5 sahnelik anlatım akar.'}{' '}
+                  {includeOutro
+                    ? 'Anlatıcı sustuğu anda arka plan müziği yükselerek son sözün derinliğini taşır; aynı ses yükselişi Full HD (1080×1920) MP4 videoya da işlenir.'
+                    : 'Dilerseniz aşağıdan kapanış (Outro) kartını açıp son sözün ardından müzik yükselişi ekleyebilirsiniz.'}
                 </p>
 
                 {/* Primary Controls */}
@@ -11121,7 +11446,7 @@ export default function App() {
                     onClick={() => {
                       setIsPlaying(false);
                       setActiveSceneIndex(0);
-                      setPreviewPhase(includeIntroOutro ? 'intro' : 'scene');
+                      setPreviewPhase(includeIntro ? 'intro' : 'scene');
                     }}
                     className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
@@ -11163,7 +11488,12 @@ export default function App() {
 
                   <button
                     type="button"
-                    disabled={isExportingVideo || isGeneratingVoice || isBuildingVideo}
+                    disabled={
+                      isExportingVideo ||
+                      activeDriveSyncAction !== 'idle' ||
+                      isGeneratingVoice ||
+                      isBuildingVideo
+                    }
                     onClick={handleExportVideo}
                     className="inline-flex items-center gap-2 rounded-lg bg-amber-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-amber-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
@@ -11176,30 +11506,160 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Intro / Outro & Outro Swell Duration Controls */}
+                {/* Active Drive Project Quick Actions: Update In-Place vs Save Fresh With Today's Date */}
+                {activeDriveProject && (
+                  <div className="mt-4 rounded-xl border border-amber-700/35 bg-amber-50/75 px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-amber-900">
+                          Google Drive Projesi Düzenleniyor
+                        </p>
+                        <p className="truncate text-xs font-medium text-stone-900">
+                          {activeDriveProject.folderName}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveDriveProject(null);
+                          setActiveDriveSyncNotice(null);
+                        }}
+                        disabled={activeDriveSyncAction !== 'idle'}
+                        className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-[11px] font-medium text-stone-600 hover:bg-stone-100 disabled:opacity-50 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                        <span>Bağlantıyı Kaldır</span>
+                      </button>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={
+                          activeDriveSyncAction !== 'idle' ||
+                          isExportingVideo ||
+                          isGeneratingVoice ||
+                          isBuildingVideo
+                        }
+                        onClick={() => void handleSyncActiveDriveProject('update')}
+                        className="inline-flex items-center gap-2 rounded-lg bg-amber-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-900 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${
+                            activeDriveSyncAction === 'update' ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>
+                          {activeDriveSyncAction === 'update'
+                            ? `Drive'da Güncelleniyor (%${activeDriveSyncProgress})`
+                            : "Drive'da Güncelle"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={
+                          activeDriveSyncAction !== 'idle' ||
+                          isExportingVideo ||
+                          isGeneratingVoice ||
+                          isBuildingVideo
+                        }
+                        onClick={() => void handleSyncActiveDriveProject('create')}
+                        className="inline-flex items-center gap-2 rounded-lg border border-stone-900 bg-stone-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>
+                          {activeDriveSyncAction === 'create'
+                            ? `Yeni Klasöre Kaydediliyor (%${activeDriveSyncProgress})`
+                            : "Drive'a Kaydet (Güncel Tarih)"}
+                        </span>
+                      </button>
+                    </div>
+
+                    {activeDriveSyncNotice && (
+                      <div
+                        className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                          activeDriveSyncNotice.kind === 'error'
+                            ? 'border-red-200 bg-red-50 text-red-800'
+                            : 'border-emerald-200 bg-emerald-50/90 text-emerald-950'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          {activeDriveSyncNotice.kind === 'success' && (
+                            <Check className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                          )}
+                          <span>{activeDriveSyncNotice.message}</span>
+                        </span>
+                        {activeDriveSyncNotice.folderLink && (
+                          <a
+                            href={activeDriveSyncNotice.folderLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold underline underline-offset-2 hover:opacity-80"
+                          >
+                            Drive&apos;da Aç
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Independent Intro & Outro Controls */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white/80 px-4 py-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      aria-pressed={includeIntroOutro}
+                      aria-pressed={includeIntro}
                       onClick={() => {
                         setIsPlaying(false);
-                        setIncludeIntroOutro((prev) => {
+                        setHasPlaybackCompleted(false);
+                        setIncludeIntro((prev) => {
                           const next = !prev;
-                          setPreviewPhase(next ? 'intro' : 'scene');
-                          setActiveSceneIndex(0);
+                          if (!next && previewPhase === 'intro') {
+                            setPreviewPhase('scene');
+                            setActiveSceneIndex(0);
+                          } else if (next && previewPhase === 'scene' && activeSceneIndex === 0) {
+                            setPreviewPhase('intro');
+                          }
                           return next;
                         });
                       }}
                       className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        includeIntroOutro
+                        includeIntro
+                          ? 'border-amber-700 bg-amber-50 text-amber-900'
+                          : 'border-emerald-700/40 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-50'
+                      }`}
+                    >
+                      <span>
+                        {includeIntro
+                          ? `Intro: Açık (${DEFAULT_INTRO_DURATION_SEC} sn)`
+                          : 'Intro: Kapalı · Direkt Hook'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-pressed={includeOutro}
+                      onClick={() => {
+                        setIsPlaying(false);
+                        setHasPlaybackCompleted(false);
+                        setIncludeOutro((prev) => {
+                          const next = !prev;
+                          if (!next && previewPhase === 'outro') {
+                            setPreviewPhase('scene');
+                            setActiveSceneIndex(Math.max(0, scenes.length - 1));
+                          }
+                          return next;
+                        });
+                      }}
+                      className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        includeOutro
                           ? 'border-amber-700 bg-amber-50 text-amber-900'
                           : 'border-stone-300 bg-white text-stone-600 hover:bg-stone-50'
                       }`}
                     >
-                      <span>
-                        Intro &amp; Outro: {includeIntroOutro ? 'Açık' : 'Kapalı'}
-                      </span>
+                      <span>Outro: {includeOutro ? 'Açık' : 'Kapalı'}</span>
                     </button>
 
                     {isPlaying && previewPhase === 'outro' && musicEnabled && (
@@ -11209,7 +11669,7 @@ export default function App() {
                     )}
                   </div>
 
-                  {includeIntroOutro && (
+                  {includeOutro && (
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-stone-500">
                         Outro müzik süresi:
@@ -11264,7 +11724,7 @@ export default function App() {
 
                 {/* Timeline Selector List (Intro + 5 Scenes + Outro) */}
                 <div className="mt-6 divide-y divide-stone-200 overflow-hidden rounded-xl border-y border-stone-200 bg-white/60">
-                  {includeIntroOutro && (
+                  {includeIntro && (
                     <button
                       type="button"
                       onClick={() => {
@@ -11353,7 +11813,7 @@ export default function App() {
                     );
                   })}
 
-                  {includeIntroOutro && (
+                  {includeOutro && (
                     <button
                       type="button"
                       onClick={() => {
@@ -11859,6 +12319,8 @@ export default function App() {
               topicInput={topicInput}
               topicFilenameSlug={topicFilenameSlug}
               category={category}
+              selectedPresetId={selectedPreset.id}
+              sceneAudios={sceneAudios}
               scenes={scenes.map((s) => ({
                 id: s.id,
                 title: s.title,
@@ -11892,29 +12354,105 @@ export default function App() {
               onRenderReelsBlob={(onProgress) =>
                 buildReelsVideoBlob(onProgress)
               }
-              onLoadProjectFromDrive={(project: SavedDriveProjectPayload) => {
+              activeDriveProject={activeDriveProject}
+              onActiveDriveProjectChange={(next) => {
+                setActiveDriveProject(next);
+                setActiveDriveSyncNotice(null);
+              }}
+              onDriveProjectUpdated={(info) => {
+                const matched = archivedTopics.find(
+                  (item) =>
+                    (info.archiveEntryId && item.id === info.archiveEntryId) ||
+                    item.driveFolderId === info.folderId,
+                );
+                if (!matched) return;
+                const snapshot = buildCurrentArchiveSnapshot();
+                const updatedEntry: ArchivedTopicEntry = {
+                  ...matched,
+                  topic: snapshot.topic,
+                  videoTitle: (
+                    videoTitle ||
+                    topicInput ||
+                    matched.videoTitle ||
+                    matched.topic
+                  ).trim(),
+                  category,
+                  visualDensity,
+                  exportedAt: info.updatedAt,
+                  driveFolderName: info.folderName,
+                  videoSizeBytes:
+                    info.videoSizeBytes ?? matched.videoSizeBytes,
+                  hasSnapshot: true,
+                };
+                setArchivedTopics((prev) =>
+                  prev
+                    .map((item) =>
+                      item.id === matched.id ? updatedEntry : item,
+                    )
+                    .sort(
+                      (a, b) =>
+                        (Date.parse(b.exportedAt) || 0) -
+                        (Date.parse(a.exportedAt) || 0),
+                    ),
+                );
+                void getArchivedVideoRecord(matched.id).then((existingRec) =>
+                  saveArchivedVideoRecord({
+                    id: matched.id,
+                    savedAt: info.updatedAt,
+                    videoBlob: existingRec?.videoBlob,
+                    carouselZipBlob: existingRec?.carouselZipBlob,
+                    snapshot,
+                  }),
+                );
+                const cloudUid = getCurrentGoogleDriveUser()?.uid ?? null;
+                if (cloudUid) {
+                  void saveFirestoreArchiveEntry(
+                    cloudUid,
+                    updatedEntry,
+                    snapshot,
+                  ).catch(() => {
+                    // ignore secondary cloud sync errors
+                  });
+                }
+              }}
+              onLoadProjectFromDrive={(
+                project: SavedDriveProjectPayload,
+                driveContext?: ActiveDriveProjectContext,
+              ) => {
+                setActiveDriveProject(driveContext ?? null);
+                setActiveDriveSyncNotice(null);
                 setTopicInput(project.topicInput);
                 setVideoTitle(project.videoTitle);
                 if (project.videoSubtitle) {
                   setVideoSubtitle(project.videoSubtitle);
                 }
-                setScenes((prev) =>
-                  project.scenes.map((loaded, idx) => {
-                    const fallbackScene =
-                      prev[idx] ?? DEFAULT_KINTSUGI_SCENES[idx % DEFAULT_KINTSUGI_SCENES.length];
-                    return {
-                      ...fallbackScene,
-                      id: loaded.id || idx + 1,
-                      title: loaded.title || fallbackScene.title,
-                      caption: loaded.caption,
-                      captionSecondary: loaded.captionSecondary ?? '',
-                      voiceover: loaded.voiceover,
-                      durationSec: loaded.durationSec ?? fallbackScene.durationSec,
-                      carouselHeadline: loaded.carouselHeadline,
-                      carouselSummary: loaded.carouselSummary,
-                    };
-                  }),
-                );
+                if (project.selectedPresetId) {
+                  const matchedPreset = NARRATOR_PRESETS.find(
+                    (p) => p.id === project.selectedPresetId,
+                  );
+                  if (matchedPreset) {
+                    setSelectedPreset(matchedPreset);
+                  }
+                }
+                const restoredScenes = project.scenes.map((loaded, idx) => {
+                  const fallbackScene =
+                    scenes[idx] ??
+                    DEFAULT_KINTSUGI_SCENES[idx % DEFAULT_KINTSUGI_SCENES.length];
+                  return {
+                    ...fallbackScene,
+                    id: loaded.id || idx + 1,
+                    title: loaded.title || fallbackScene.title,
+                    caption: loaded.caption,
+                    captionSecondary: loaded.captionSecondary ?? '',
+                    voiceover: loaded.voiceover,
+                    durationSec: loaded.durationSec ?? fallbackScene.durationSec,
+                    carouselHeadline: loaded.carouselHeadline,
+                    carouselSummary: loaded.carouselSummary,
+                  };
+                });
+                setScenes(restoredScenes);
+                setScriptPreparedFlag(true);
+                clearPendingSceneEditTimers();
                 if (project.reelsCaption) {
                   setCustomReelsCaption(project.reelsCaption);
                 }
@@ -11927,8 +12465,20 @@ export default function App() {
                 if (project.reflectionQuestion) {
                   setCustomReflectionQuestion(project.reflectionQuestion);
                 }
-                setSceneAudios({});
-                setVoicedSceneTexts({});
+                const cleanAudios = sanitizeSceneAudiosMap(project.sceneAudios);
+                if (Object.keys(cleanAudios).length > 0) {
+                  setSceneAudios(cleanAudios);
+                  setVoicedSceneTexts(
+                    Object.fromEntries(
+                      restoredScenes
+                        .filter((sc) => Boolean(cleanAudios[sc.id]))
+                        .map((sc) => [sc.id, sc.voiceover.trim()]),
+                    ),
+                  );
+                } else {
+                  setSceneAudios({});
+                  setVoicedSceneTexts({});
+                }
               }}
             />
           </div>

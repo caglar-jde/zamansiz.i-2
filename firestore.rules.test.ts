@@ -31,6 +31,10 @@ test('firestore.rules enforces default-deny catch-all, verified users, owner sco
   assert.match(RULES_TEXT, /request\.auth\.token\.email_verified == true/);
   assert.match(
     RULES_TEXT,
+    /allow get: if isSignedIn\(\)\s*&& isValidId\(entryId\)\s*&& \(resource == null \|\| existing\(\)\.ownerId == request\.auth\.uid\);/,
+  );
+  assert.match(
+    RULES_TEXT,
     /allow list: if isSignedIn\(\)\s*&& existing\(\)\.ownerId == request\.auth\.uid;/,
   );
   assert.match(RULES_TEXT, /incoming\(\)\.createdAt == request\.time/);
@@ -106,7 +110,9 @@ test('buildFirestoreArchiveCreatePayload strips raw sceneAudios, clamps oversize
     category: 'psikoloji',
     visualDensity: 'dynamic',
     languageMode: 'tr',
-    includeIntroOutro: true,
+    includeIntroOutro: false,
+    includeIntro: false,
+    includeOutro: true,
     outroDurationSec: 8.5,
     musicGenre: 'ambient',
     musicEnabled: true,
@@ -140,6 +146,10 @@ test('buildFirestoreArchiveCreatePayload strips raw sceneAudios, clamps oversize
   assert.equal((snapMap.scenes as unknown[]).length, 12);
   assert.equal((snapMap.customReelsCaption as string).length, 4000);
   assert.equal(snapMap.scenePauseSec, 0.95);
+  assert.equal(snapMap.includeIntro, false);
+  assert.equal(snapMap.includeOutro, true);
+  assert.match(RULES_TEXT, /'includeIntro'/);
+  assert.match(RULES_TEXT, /'includeOutro'/);
 
   const parsed = parseFirestoreArchiveDoc(payload, '1735000000001');
   assert.equal(parsed.entry.syncedToCloud, true);
@@ -150,6 +160,8 @@ test('buildFirestoreArchiveCreatePayload strips raw sceneAudios, clamps oversize
   assert.equal(parsed.entry.driveCarouselZipFileId, 'drive-zip-1');
   assert.equal(parsed.snapshot?.scenes.length, 12);
   assert.equal(parsed.snapshot?.scenePauseSec, 0.95);
+  assert.equal(parsed.snapshot?.includeIntro, false);
+  assert.equal(parsed.snapshot?.includeOutro, true);
 });
 
 test('buildFirestoreSnapshotMap returns undefined when scenes array is empty', () => {

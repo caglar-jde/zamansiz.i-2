@@ -1,6 +1,7 @@
-import type {
-  ArchivedTopicEntry,
-  ArchivedVideoSnapshot,
+import {
+  sanitizeSceneAudiosMap,
+  type ArchivedTopicEntry,
+  type ArchivedVideoSnapshot,
 } from './videoArchiveDb';
 import {isThemeCategory, type ThemeCategory, type VisualDensity} from './sketchRenderer';
 
@@ -31,7 +32,9 @@ export interface SavedDriveProjectPayload {
   videoSubtitle?: string;
   topicInput: string;
   category?: string;
+  selectedPresetId?: string;
   scenes: SavedDriveProjectScene[];
+  sceneAudios?: Record<number, string>;
   reelsCaption: string;
   carouselCaption: string;
   hashtagsLine: string;
@@ -42,6 +45,20 @@ export interface DriveArchiveRecordPayload {
   version: 1;
   entry: ArchivedTopicEntry;
   snapshot?: ArchivedVideoSnapshot;
+}
+
+export interface ActiveDriveProjectContext {
+  /** Existing Google Drive project subfolder ID (never the root folder) */
+  folderId: string;
+  /** Human-readable name of the Drive folder (e.g. "Kintsugi - 2026-12-10") */
+  folderName: string;
+  folderLink: string;
+  /** Existing `.zamansiz.json` file ID when loaded from GoogleDrivePanel */
+  projectJsonFileId?: string;
+  /** Linked archive entry ID when opened from VideoArchiveSection */
+  archiveEntryId?: string;
+  originalTitle: string;
+  loadedAt: string;
 }
 
 const VALID_VISUAL_DENSITIES = new Set<VisualDensity>([
@@ -73,6 +90,94 @@ export function buildDriveProjectFolderName(
   const dateStamp = safeDate.toISOString().slice(0, 10);
   const cleanTitle = sanitizeDriveEntryName(projectTitle, 'Reel').slice(0, 74).trim();
   return `${cleanTitle || 'Reel'} - ${dateStamp}`;
+}
+
+/**
+ * Generates a brand-new folder name stamped with the current date, adding a
+ * numeric suffix (`(2)`, `(3)`, ...) if a folder with the exact same title and
+ * date already exists so "Save Fresh" never overwrites or merges into an older copy.
+ */
+export function buildUniqueFreshDriveFolderName(
+  projectTitle: string,
+  existingFolderNames: string[],
+  dateIso?: string,
+): string {
+  const baseName = buildDriveProjectFolderName(projectTitle, dateIso);
+  const normalizedExisting = new Set(
+    existingFolderNames.map((n) => n.trim().toLocaleLowerCase('tr-TR')),
+  );
+  if (!normalizedExisting.has(baseName.toLocaleLowerCase('tr-TR'))) {
+    return baseName;
+  }
+  for (let n = 2; n <= 99; n += 1) {
+    const candidate = `${baseName} (${n})`;
+    if (!normalizedExisting.has(candidate.toLocaleLowerCase('tr-TR'))) {
+      return candidate;
+    }
+  }
+  return `${baseName} (${Date.now().toString().slice(-4)})`;
+}
+
+/**
+ * Computes the updated folder name when saving changes back into an existing
+ * Google Drive project folder (`Drive'da Güncelle`), excluding `currentFolderId`
+ * from collision detection so updating the same folder on the same day keeps
+ * a clean `<Title> - YYYY-MM-DD` name without an unnecessary `(2)` suffix.
+ */
+export function buildUpdatedDriveFolderName(
+  projectTitle: string,
+  existingSiblingFolders: Array<{id: string; name: string}>,
+  currentFolderId: string,
+  dateIso?: string,
+): string {
+  const otherFolderNames = existingSiblingFolders
+    .filter((f) => f.id !== currentFolderId)
+    .map((f) => f.name);
+  return buildUniqueFreshDriveFolderName(
+    projectTitle,
+    otherFolderNames,
+    dateIso ?? new Date().toISOString(),
+  );
+}
+
+/**
+ * Locates an existing Drive file inside a folder to overwrite in-place when
+ * updating a previously loaded project (matching by explicit ID, exact name,
+ * filename suffix, or numbered slot pattern).
+ */
+export function findMatchingDriveFileForUpdate(
+  files: Array<{id: string; name: string; mimeType?: string}>,
+  criteria: {
+    preferredFileId?: string;
+    exactName?: string;
+    suffix?: string;
+    slotRegex?: RegExp;
+  },
+): string | undefined {
+  const nonFolders = files.filter(
+    (f) => f.mimeType !== 'application/vnd.google-apps.folder',
+  );
+  if (criteria.preferredFileId) {
+    const byId = nonFolders.find((f) => f.id === criteria.preferredFileId);
+    if (byId) return byId.id;
+  }
+  if (criteria.exactName) {
+    const targetLower = criteria.exactName.toLowerCase();
+    const byName = nonFolders.find((f) => f.name.toLowerCase() === targetLower);
+    if (byName) return byName.id;
+  }
+  if (criteria.suffix) {
+    const suffixLower = criteria.suffix.toLowerCase();
+    const bySuffix = nonFolders.find((f) =>
+      f.name.toLowerCase().endsWith(suffixLower),
+    );
+    if (bySuffix) return bySuffix.id;
+  }
+  if (criteria.slotRegex) {
+    const bySlot = nonFolders.find((f) => criteria.slotRegex!.test(f.name));
+    if (bySlot) return bySlot.id;
+  }
+  return undefined;
 }
 
 export function escapeDriveQueryValue(value: string): string {
@@ -169,14 +274,20 @@ export function parseDriveArchiveAppProperties(
     : undefined;
   const topic = props.topic?.trim() || props.videoTitle?.trim() || file.name;
 
+  const propTime = props.exportedAt ? Date.parse(props.exportedAt) || 0 : 0;
+  const modTime = file.modifiedTime ? Date.parse(file.modifiedTime) || 0 : 0;
+  const resolvedExportedAt =
+    modTime > propTime
+      ? file.modifiedTime!
+      : props.exportedAt || file.modifiedTime || new Date().toISOString();
+
   return {
     id: props.archiveId,
     topic,
     videoTitle: props.videoTitle?.trim() || topic,
     category,
     visualDensity,
-    exportedAt:
-      props.exportedAt || file.modifiedTime || new Date().toISOString(),
+    exportedAt: resolvedExportedAt,
     published: props.published === '1' ? true : undefined,
     hasVideoBlob: false,
     hasCarouselZip: Boolean(carouselFileId),
@@ -338,6 +449,12 @@ export function parseSavedDriveProject(raw: unknown): SavedDriveProjectPayload |
       ? obj.videoTitle.trim()
       : 'Kaydedilen Proje';
 
+  const cleanSceneAudios = sanitizeSceneAudiosMap(
+    obj.sceneAudios && typeof obj.sceneAudios === 'object'
+      ? (obj.sceneAudios as Record<string, string>)
+      : undefined,
+  );
+
   return {
     version: 1,
     savedAt:
@@ -350,7 +467,13 @@ export function parseSavedDriveProject(raw: unknown): SavedDriveProjectPayload |
         ? obj.topicInput.trim()
         : videoTitle,
     category: typeof obj.category === 'string' ? obj.category : undefined,
+    selectedPresetId:
+      typeof obj.selectedPresetId === 'string' && obj.selectedPresetId.trim()
+        ? obj.selectedPresetId.trim()
+        : undefined,
     scenes,
+    sceneAudios:
+      Object.keys(cleanSceneAudios).length > 0 ? cleanSceneAudios : undefined,
     reelsCaption: typeof obj.reelsCaption === 'string' ? obj.reelsCaption : '',
     carouselCaption:
       typeof obj.carouselCaption === 'string' ? obj.carouselCaption : '',

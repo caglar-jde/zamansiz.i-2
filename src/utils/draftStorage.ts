@@ -37,6 +37,8 @@ export interface StudioDraftState {
   languageMode: OutputLanguageMode;
   wizardStep: 1 | 2 | 3 | 4;
   includeIntroOutro: boolean;
+  includeIntro?: boolean;
+  includeOutro?: boolean;
   outroDurationSec: 6 | 8.5 | 11;
   musicGenre: MusicGenre;
   musicEnabled: boolean;
@@ -155,7 +157,19 @@ export function parseStudioDraft(raw: unknown): StudioDraftState | null {
         : 'tr',
     wizardStep,
     includeIntroOutro:
-      typeof obj.includeIntroOutro === 'boolean' ? obj.includeIntroOutro : true,
+      typeof obj.includeIntroOutro === 'boolean' ? obj.includeIntroOutro : false,
+    includeIntro:
+      typeof obj.includeIntro === 'boolean'
+        ? obj.includeIntro
+        : typeof obj.includeIntroOutro === 'boolean'
+          ? obj.includeIntroOutro
+          : false,
+    includeOutro:
+      typeof obj.includeOutro === 'boolean'
+        ? obj.includeOutro
+        : typeof obj.includeIntroOutro === 'boolean'
+          ? obj.includeIntroOutro
+          : true,
     outroDurationSec,
     musicGenre: (typeof obj.musicGenre === 'string'
       ? obj.musicGenre

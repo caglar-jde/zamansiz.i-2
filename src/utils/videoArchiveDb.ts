@@ -32,6 +32,8 @@ export interface ArchivedVideoSnapshot {
   visualDensity: VisualDensity;
   languageMode: OutputLanguageMode;
   includeIntroOutro: boolean;
+  includeIntro?: boolean;
+  includeOutro?: boolean;
   outroDurationSec: 6 | 8.5 | 11;
   musicGenre: MusicGenre;
   musicEnabled: boolean;
@@ -80,11 +82,33 @@ export interface ArchivedTopicEntry {
   syncedToCloud?: boolean;
   syncedToDrive?: boolean;
   driveFolderId?: string;
+  driveFolderName?: string;
   driveSnapshotFileId?: string;
   driveVideoFileId?: string;
   driveVideoWebViewLink?: string;
   driveCarouselZipFileId?: string;
   driveCarouselZipWebViewLink?: string;
+}
+
+/**
+ * Normalizes a scene audio map and strips ephemeral browser-session `blob:`
+ * URLs while keeping portable `data:` or static asset URLs intact.
+ */
+export function sanitizeSceneAudiosMap(
+  sceneAudios?: Record<number, string> | Record<string, string> | null,
+): Record<number, string> {
+  if (!sceneAudios || typeof sceneAudios !== 'object') {
+    return {};
+  }
+  const cleanAudios: Record<number, string> = {};
+  for (const [key, value] of Object.entries(sceneAudios)) {
+    const id = Number(key);
+    if (!Number.isFinite(id) || typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.startsWith('blob:')) continue;
+    cleanAudios[id] = trimmed;
+  }
+  return cleanAudios;
 }
 
 /**
@@ -97,17 +121,94 @@ export function sanitizeSnapshotForCloud(
   if (!snapshot.sceneAudios) {
     return snapshot;
   }
-  const cleanAudios: Record<number, string> = {};
-  for (const [key, value] of Object.entries(snapshot.sceneAudios)) {
-    const id = Number(key);
-    if (!Number.isFinite(id) || typeof value !== 'string') continue;
-    const trimmed = value.trim();
-    if (!trimmed || trimmed.startsWith('blob:')) continue;
-    cleanAudios[id] = trimmed;
-  }
+  const cleanAudios = sanitizeSceneAudiosMap(snapshot.sceneAudios);
   return {
     ...snapshot,
     sceneAudios: Object.keys(cleanAudios).length > 0 ? cleanAudios : undefined,
+  };
+}
+
+/**
+ * Returns true when a snapshot already contains usable (non-ephemeral) audio
+ * for every scene that has voiceover text, or when voiceover is disabled.
+ */
+export function hasUsableSceneAudios(
+  snapshot?: ArchivedVideoSnapshot | null,
+): boolean {
+  if (!snapshot || !Array.isArray(snapshot.scenes) || snapshot.scenes.length === 0) {
+    return false;
+  }
+  if (snapshot.voiceEnabled === false) {
+    return true;
+  }
+  const cleanAudios = sanitizeSceneAudiosMap(snapshot.sceneAudios);
+  const spokenScenes = snapshot.scenes.filter(
+    (sc) => typeof sc.voiceover === 'string' && sc.voiceover.trim().length > 0,
+  );
+  if (spokenScenes.length === 0) {
+    return true;
+  }
+  return spokenScenes.every((sc) => Boolean(cleanAudios[sc.id]));
+}
+
+/**
+ * Recovers portable scene audio clips from `audioSourceSnapshot` (e.g. Google
+ * Drive `.archive.json`) into `baseSnapshot` (e.g. audio-stripped Firestore
+ * snapshot) for every scene whose voiceover text matches.
+ */
+export function mergeRestoredSnapshotAudios(
+  baseSnapshot: ArchivedVideoSnapshot,
+  audioSourceSnapshot?: ArchivedVideoSnapshot | null,
+): ArchivedVideoSnapshot {
+  const baseAudios = sanitizeSceneAudiosMap(baseSnapshot.sceneAudios);
+  if (!audioSourceSnapshot) {
+    return {
+      ...baseSnapshot,
+      sceneAudios: Object.keys(baseAudios).length > 0 ? baseAudios : undefined,
+    };
+  }
+  const sourceAudios = sanitizeSceneAudiosMap(audioSourceSnapshot.sceneAudios);
+  if (Object.keys(sourceAudios).length === 0) {
+    return {
+      ...baseSnapshot,
+      sceneAudios: Object.keys(baseAudios).length > 0 ? baseAudios : undefined,
+    };
+  }
+
+  const merged: Record<number, string> = {...baseAudios};
+  const sourceScenes = Array.isArray(audioSourceSnapshot.scenes)
+    ? audioSourceSnapshot.scenes
+    : [];
+
+  for (const scene of baseSnapshot.scenes) {
+    if (merged[scene.id]) continue;
+    const targetText = (scene.voiceover ?? '').trim();
+    if (!targetText) continue;
+
+    // 1. Exact ID match with matching voiceover text
+    const sameIdScene = sourceScenes.find((s) => s.id === scene.id);
+    if (
+      sameIdScene &&
+      (sameIdScene.voiceover ?? '').trim() === targetText &&
+      sourceAudios[sameIdScene.id]
+    ) {
+      merged[scene.id] = sourceAudios[sameIdScene.id];
+      continue;
+    }
+
+    // 2. Fallback: same voiceover text in another scene slot
+    const sameTextScene = sourceScenes.find(
+      (s) =>
+        (s.voiceover ?? '').trim() === targetText && Boolean(sourceAudios[s.id]),
+    );
+    if (sameTextScene) {
+      merged[scene.id] = sourceAudios[sameTextScene.id];
+    }
+  }
+
+  return {
+    ...baseSnapshot,
+    sceneAudios: Object.keys(merged).length > 0 ? merged : undefined,
   };
 }
 
@@ -140,12 +241,19 @@ export function mergeLocalAndDriveArchiveEntries(
 
     if (matchedId) {
       const existing = byId.get(matchedId)!;
+      const existingTime = Date.parse(existing.exportedAt) || 0;
+      const remoteTime = Date.parse(remote.exportedAt) || 0;
+      const latestExportedAt =
+        remoteTime >= existingTime
+          ? remote.exportedAt || existing.exportedAt
+          : existing.exportedAt || remote.exportedAt;
       byId.set(matchedId, {
         ...existing,
         ...remote,
         id: matchedId,
         topic: remote.topic || existing.topic,
         videoTitle: remote.videoTitle || existing.videoTitle,
+        exportedAt: latestExportedAt,
         published:
           remote.published !== undefined ? remote.published : existing.published,
         publishedAt: remote.publishedAt || existing.publishedAt,
@@ -160,6 +268,7 @@ export function mergeLocalAndDriveArchiveEntries(
         syncedToCloud: Boolean(existing.syncedToCloud || remote.syncedToCloud),
         syncedToDrive: Boolean(existing.syncedToDrive || remote.syncedToDrive),
         driveFolderId: remote.driveFolderId || existing.driveFolderId,
+        driveFolderName: remote.driveFolderName || existing.driveFolderName,
         driveSnapshotFileId:
           remote.driveSnapshotFileId || existing.driveSnapshotFileId,
         driveVideoFileId: remote.driveVideoFileId || existing.driveVideoFileId,

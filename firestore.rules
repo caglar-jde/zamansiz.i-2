@@ -49,6 +49,8 @@ service cloud.firestore {
           'visualDensity',
           'languageMode',
           'includeIntroOutro',
+          'includeIntro',
+          'includeOutro',
           'outroDurationSec',
           'musicGenre',
           'musicEnabled',
@@ -76,6 +78,8 @@ service cloud.firestore {
         && snap.visualDensity in ['dynamic', 'single', 'lino_woodcut', 'cinematic_horizon']
         && isValidOptionalString(snap, 'languageMode', 16)
         && isValidOptionalBool(snap, 'includeIntroOutro')
+        && isValidOptionalBool(snap, 'includeIntro')
+        && isValidOptionalBool(snap, 'includeOutro')
         && isValidOptionalNumber(snap, 'outroDurationSec', 1, 30)
         && isValidOptionalString(snap, 'musicGenre', 64)
         && isValidOptionalBool(snap, 'musicEnabled')
@@ -166,7 +170,7 @@ service cloud.firestore {
     match /archiveEntries/{entryId} {
       allow get: if isSignedIn()
         && isValidId(entryId)
-        && existing().ownerId == request.auth.uid;
+        && (resource == null || existing().ownerId == request.auth.uid);
 
       allow list: if isSignedIn()
         && existing().ownerId == request.auth.uid;

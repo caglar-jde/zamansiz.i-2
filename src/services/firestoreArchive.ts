@@ -27,6 +27,7 @@ import {
   type ThemeCategory,
   type VisualDensity,
 } from '../utils/sketchRenderer';
+import {resolveIntroOutroFlags} from '../utils/playbackTimeline';
 
 export const ARCHIVE_ENTRIES_COLLECTION = 'archiveEntries';
 
@@ -126,6 +127,7 @@ export function buildFirestoreSnapshotMap(
     visualDensity,
     languageMode: clampString(snapshot.languageMode, 16, 'tr'),
     includeIntroOutro: Boolean(snapshot.includeIntroOutro),
+    ...resolveIntroOutroFlags(snapshot),
     outroDurationSec: clampNumber(snapshot.outroDurationSec, 1, 30) ?? 8.5,
     musicGenre: clampString(snapshot.musicGenre, 64, 'ambient'),
     musicEnabled: Boolean(snapshot.musicEnabled),
@@ -273,6 +275,7 @@ export function parseFirestoreArchiveDoc(
   if (rawData.snapshot && typeof rawData.snapshot === 'object') {
     const snap = rawData.snapshot as ArchivedVideoSnapshot;
     if (Array.isArray(snap.scenes) && snap.scenes.length > 0) {
+      const resolvedIntroOutro = resolveIntroOutroFlags(snap);
       snapshot = {
         ...snap,
         topic: snap.topic || topic,
@@ -282,6 +285,8 @@ export function parseFirestoreArchiveDoc(
         visualDensity: VALID_DENSITIES.has(snap.visualDensity)
           ? snap.visualDensity
           : visualDensity,
+        includeIntro: resolvedIntroOutro.includeIntro,
+        includeOutro: resolvedIntroOutro.includeOutro,
       };
     }
   }
@@ -435,6 +440,9 @@ export async function saveFirestoreArchiveEntry(
       }
       if (payload.videoSizeBytes !== undefined) {
         updateFields.videoSizeBytes = payload.videoSizeBytes;
+      }
+      if (payload.carouselSlideCount !== undefined) {
+        updateFields.carouselSlideCount = payload.carouselSlideCount;
       }
       if (payload.snapshot !== undefined) {
         updateFields.snapshot = payload.snapshot;

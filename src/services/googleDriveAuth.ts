@@ -14,7 +14,10 @@ import {
   ZAMANSIZ_DRIVE_TARGET_FOLDER_URL,
   buildDriveArchiveAppProperties,
   buildDriveProjectFolderName,
+  buildUniqueFreshDriveFolderName,
+  buildUpdatedDriveFolderName,
   escapeDriveQueryValue,
+  findMatchingDriveFileForUpdate,
   parseDriveArchiveAppProperties,
   parseDriveArchiveRecord,
   type DriveArchiveRecordPayload,
@@ -338,6 +341,183 @@ export async function ensureDriveProjectFolder(
   };
 }
 
+/**
+ * Lists direct non-trashed children inside a specific Google Drive folder.
+ */
+export async function listDriveFolderChildren(
+  accessToken: string,
+  folderId: string,
+): Promise<DriveFileItem[]> {
+  const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
+  listUrl.searchParams.set(
+    'q',
+    `'${escapeDriveQueryValue(folderId)}' in parents and trashed = false`,
+  );
+  listUrl.searchParams.set(
+    'fields',
+    'files(id,name,mimeType,size,modifiedTime,webViewLink,parents)',
+  );
+  listUrl.searchParams.set('orderBy', 'modifiedTime desc');
+  listUrl.searchParams.set('pageSize', '100');
+  listUrl.searchParams.set('supportsAllDrives', 'true');
+  listUrl.searchParams.set('includeItemsFromAllDrives', 'true');
+
+  const resp = await driveFetch(listUrl.toString(), accessToken);
+  const data = await parseApiJsonResponse<{
+    files?: DriveFileItem[];
+    error?: {message?: string};
+  }>(resp, 'Google Drive klasör içeriği okunamadı.');
+  if (!resp.ok) {
+    throw new Error(
+      data.error?.message || 'Google Drive klasör içeriği okunamadı.',
+    );
+  }
+  return data.files ?? [];
+}
+
+/**
+ * Always creates a brand-new project subfolder stamped with today's date inside
+ * `ZAMANSIZ_DRIVE_TARGET_FOLDER_ID` (appending `(2)`, `(3)` if needed so older
+ * versions saved on the same day are preserved untouched).
+ */
+export async function createFreshDriveProjectFolder(
+  accessToken: string,
+  projectTitle: string,
+  dateIso?: string,
+): Promise<{folderId: string; folderName: string; folderLink: string}> {
+  let existingNames: string[] = [];
+  try {
+    const children = await listDriveFolderChildren(
+      accessToken,
+      ZAMANSIZ_DRIVE_TARGET_FOLDER_ID,
+    );
+    existingNames = children
+      .filter((f) => f.mimeType === 'application/vnd.google-apps.folder')
+      .map((f) => f.name);
+  } catch (err) {
+    if (err instanceof DriveUnauthorizedError) throw err;
+  }
+
+  const folderName = buildUniqueFreshDriveFolderName(
+    projectTitle,
+    existingNames,
+    dateIso ?? new Date().toISOString(),
+  );
+
+  const createResp = await driveFetch(
+    'https://www.googleapis.com/drive/v3/files?fields=id,name&supportsAllDrives=true',
+    accessToken,
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+        parents: [ZAMANSIZ_DRIVE_TARGET_FOLDER_ID],
+      }),
+    },
+  );
+  const created = await parseApiJsonResponse<{
+    id?: string;
+    name?: string;
+    error?: {message?: string};
+  }>(createResp, 'Google Drive yeni proje klasörü oluşturulamadı.');
+  if (!createResp.ok || !created.id) {
+    throw new Error(
+      created.error?.message || 'Google Drive yeni proje klasörü oluşturulamadı.',
+    );
+  }
+  return {
+    folderId: created.id,
+    folderName: created.name || folderName,
+    folderLink: `https://drive.google.com/drive/folders/${created.id}`,
+  };
+}
+
+/**
+ * Renames an existing Google Drive folder (or file) in-place via HTTP PATCH.
+ */
+export async function renameDriveFolder(
+  accessToken: string,
+  folderId: string,
+  newName: string,
+): Promise<{id: string; name: string; webViewLink?: string}> {
+  const resp = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(folderId)}?supportsAllDrives=true&fields=id,name,webViewLink`,
+    accessToken,
+    {
+      method: 'PATCH',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: newName}),
+    },
+  );
+  const data = await parseApiJsonResponse<{
+    id?: string;
+    name?: string;
+    webViewLink?: string;
+    error?: {message?: string};
+  }>(resp, 'Google Drive klasör adı güncellenemedi.');
+  if (!resp.ok || !data.id) {
+    throw new Error(
+      data.error?.message || 'Google Drive klasör adı güncellenemedi.',
+    );
+  }
+  return {
+    id: data.id,
+    name: data.name || newName,
+    webViewLink: data.webViewLink,
+  };
+}
+
+/**
+ * Updates an existing project subfolder's name inside `ZAMANSIZ_DRIVE_TARGET_FOLDER_ID`
+ * to match the latest project title and date (`<Başlık> - YYYY-MM-DD`), skipping
+ * redundant PATCH calls when the folder already has that exact name.
+ */
+export async function renameDriveProjectFolder(
+  accessToken: string,
+  folderId: string,
+  projectTitle: string,
+  dateIso?: string,
+): Promise<{folderId: string; folderName: string; folderLink: string}> {
+  let siblingFolders: Array<{id: string; name: string}> = [];
+  try {
+    const children = await listDriveFolderChildren(
+      accessToken,
+      ZAMANSIZ_DRIVE_TARGET_FOLDER_ID,
+    );
+    siblingFolders = children
+      .filter((f) => f.mimeType === 'application/vnd.google-apps.folder')
+      .map((f) => ({id: f.id, name: f.name}));
+  } catch (err) {
+    if (err instanceof DriveUnauthorizedError) throw err;
+  }
+
+  const desiredName = buildUpdatedDriveFolderName(
+    projectTitle,
+    siblingFolders,
+    folderId,
+    dateIso ?? new Date().toISOString(),
+  );
+  const currentEntry = siblingFolders.find((f) => f.id === folderId);
+  if (currentEntry && currentEntry.name === desiredName) {
+    return {
+      folderId,
+      folderName: currentEntry.name,
+      folderLink: `https://drive.google.com/drive/folders/${folderId}`,
+    };
+  }
+
+  const renamed = await renameDriveFolder(accessToken, folderId, desiredName);
+  return {
+    folderId: renamed.id,
+    folderName: renamed.name,
+    folderLink:
+      renamed.webViewLink ||
+      `https://drive.google.com/drive/folders/${renamed.id}`,
+  };
+}
+
 export async function uploadBlobToDrive(
   accessToken: string,
   options: {
@@ -383,6 +563,89 @@ export async function uploadBlobToDrive(
     );
   }
   return data;
+}
+
+/**
+ * Overwrites an existing file's content and metadata in-place on Google Drive
+ * (HTTP PATCH) so updating a project never creates duplicate files.
+ */
+export async function updateBlobInDrive(
+  accessToken: string,
+  options: {
+    fileId: string;
+    name: string;
+    mimeType: string;
+    blob: Blob;
+    appProperties?: Record<string, string>;
+  },
+): Promise<DriveFileItem> {
+  const metadata: Record<string, unknown> = {
+    name: options.name,
+    mimeType: options.mimeType,
+  };
+  if (options.appProperties) {
+    metadata.appProperties = options.appProperties;
+  }
+
+  const form = new FormData();
+  form.append(
+    'metadata',
+    new Blob([JSON.stringify(metadata)], {type: 'application/json'}),
+  );
+  form.append('file', options.blob, options.name);
+
+  const resp = await driveFetch(
+    `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(options.fileId)}?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,size,modifiedTime,webViewLink,parents,appProperties`,
+    accessToken,
+    {
+      method: 'PATCH',
+      body: form,
+    },
+  );
+  const data = await parseApiJsonResponse<
+    DriveFileItem & {
+      error?: {message?: string};
+    }
+  >(resp, `"${options.name}" dosyası Drive'da güncellenemedi.`);
+  if (!resp.ok || !data.id) {
+    throw new Error(
+      data.error?.message || `"${options.name}" dosyası Drive'da güncellenemedi.`,
+    );
+  }
+  return data;
+}
+
+/**
+ * Updates an existing Drive file in-place when `existingFileId` is given,
+ * otherwise uploads a new file into `parentFolderId`.
+ */
+export async function upsertBlobToDrive(
+  accessToken: string,
+  options: {
+    existingFileId?: string;
+    name: string;
+    mimeType: string;
+    blob: Blob;
+    parentFolderId: string;
+    appProperties?: Record<string, string>;
+  },
+): Promise<DriveFileItem> {
+  if (options.existingFileId) {
+    return updateBlobInDrive(accessToken, {
+      fileId: options.existingFileId,
+      name: options.name,
+      mimeType: options.mimeType,
+      blob: options.blob,
+      appProperties: options.appProperties,
+    });
+  }
+  return uploadBlobToDrive(accessToken, {
+    name: options.name,
+    mimeType: options.mimeType,
+    blob: options.blob,
+    parentFolderId: options.parentFolderId,
+    appProperties: options.appProperties,
+  });
 }
 
 /**
@@ -561,38 +824,88 @@ export async function saveArchiveEntryToDrive(
     videoBlob?: Blob;
     carouselZipBlob?: Blob;
     sceneFrames?: Array<{code: string; title?: string; dataUrl: string}>;
+    /** `'create'` forces a brand-new dated folder; `'update'` reuses & overwrites existing folder files in-place. */
+    mode?: 'update' | 'create';
   },
 ): Promise<ArchivedTopicEntry> {
+  const isFreshCreate = params.mode === 'create';
   const reuseExistingProjectFolder =
+    !isFreshCreate &&
     params.entry.driveFolderId &&
     params.entry.driveFolderId !== ZAMANSIZ_DRIVE_TARGET_FOLDER_ID
       ? params.entry.driveFolderId
       : null;
 
-  const projectFolderId =
-    reuseExistingProjectFolder ??
-    (
-      await ensureDriveProjectFolder(
-        accessToken,
-        params.entry.videoTitle || params.entry.topic,
-        params.entry.exportedAt,
-      )
-    ).folderId;
+  const projectTitleForFolder = params.entry.videoTitle || params.entry.topic;
+  let projectFolderId: string;
+  let projectFolderName: string;
+
+  if (reuseExistingProjectFolder) {
+    const renamed = await renameDriveProjectFolder(
+      accessToken,
+      reuseExistingProjectFolder,
+      projectTitleForFolder,
+      new Date().toISOString(),
+    ).catch((err) => {
+      if (err instanceof DriveUnauthorizedError) throw err;
+      return {
+        folderId: reuseExistingProjectFolder,
+        folderName: buildDriveProjectFolderName(
+          projectTitleForFolder,
+          new Date().toISOString(),
+        ),
+        folderLink: `https://drive.google.com/drive/folders/${reuseExistingProjectFolder}`,
+      };
+    });
+    projectFolderId = renamed.folderId;
+    projectFolderName = renamed.folderName;
+  } else {
+    const createdOrExisting = await (isFreshCreate
+      ? createFreshDriveProjectFolder(
+          accessToken,
+          projectTitleForFolder,
+          params.entry.exportedAt,
+        )
+      : ensureDriveProjectFolder(
+          accessToken,
+          projectTitleForFolder,
+          params.entry.exportedAt,
+        ));
+    projectFolderId = createdOrExisting.folderId;
+    projectFolderName = createdOrExisting.folderName;
+  }
+
+  const existingRootChildren = reuseExistingProjectFolder
+    ? await listDriveFolderChildren(accessToken, projectFolderId).catch(() => [])
+    : [];
 
   const slug = slugifyArchiveFilename(params.entry.videoTitle || params.entry.topic);
   const safeId = params.entry.id.replace(/[^a-zA-Z0-9_-]/g, '') || `${Date.now()}`;
 
-  let driveVideoFileId = params.entry.driveVideoFileId;
-  let driveVideoWebViewLink = params.entry.driveVideoWebViewLink;
+  let driveVideoFileId = isFreshCreate ? undefined : params.entry.driveVideoFileId;
+  let driveVideoWebViewLink = isFreshCreate
+    ? undefined
+    : params.entry.driveVideoWebViewLink;
   let videoSizeBytes = params.entry.videoSizeBytes;
-  let driveCarouselZipFileId = params.entry.driveCarouselZipFileId;
-  let driveCarouselZipWebViewLink = params.entry.driveCarouselZipWebViewLink;
+  let driveCarouselZipFileId = isFreshCreate
+    ? undefined
+    : params.entry.driveCarouselZipFileId;
+  let driveCarouselZipWebViewLink = isFreshCreate
+    ? undefined
+    : params.entry.driveCarouselZipWebViewLink;
 
   if (params.videoBlob && params.videoBlob.size > 0) {
     const isWebm = params.videoBlob.type.toLowerCase().includes('webm');
     const ext = isWebm ? 'webm' : 'mp4';
     const mimeType = isWebm ? 'video/webm' : 'video/mp4';
-    const uploadedVideo = await uploadBlobToDrive(accessToken, {
+    const existingVideoId = reuseExistingProjectFolder
+      ? findMatchingDriveFileForUpdate(existingRootChildren, {
+          preferredFileId: params.entry.driveVideoFileId,
+          suffix: `.${ext}`,
+        })
+      : undefined;
+    const uploadedVideo = await upsertBlobToDrive(accessToken, {
+      existingFileId: existingVideoId,
       name: `${slug}-${safeId}.${ext}`,
       mimeType,
       blob: params.videoBlob,
@@ -621,6 +934,11 @@ export async function saveArchiveEntryToDrive(
         ZAMANSIZ_DRIVE_SCENES_SUBFOLDER,
         projectFolderId,
       );
+      const existingSceneFiles = reuseExistingProjectFolder
+        ? await listDriveFolderChildren(accessToken, scenesSubfolderId).catch(
+            () => [],
+          )
+        : [];
       for (let i = 0; i < validSceneFrames.length; i += 1) {
         const frame = validSceneFrames[i];
         const imgResp = await fetch(frame.dataUrl);
@@ -629,8 +947,16 @@ export async function saveArchiveEntryToDrive(
         const sceneSlug = slugifyArchiveFilename(
           frame.title || `sahne-${i + 1}`,
         );
-        const filename = `${String(i + 1).padStart(2, '0')}-${sceneSlug}.png`;
-        await uploadBlobToDrive(accessToken, {
+        const slot = String(i + 1).padStart(2, '0');
+        const filename = `${slot}-${sceneSlug}.png`;
+        const existingSceneId = reuseExistingProjectFolder
+          ? findMatchingDriveFileForUpdate(existingSceneFiles, {
+              exactName: filename,
+              slotRegex: new RegExp(`^${slot}-.*\\.png$`, 'i'),
+            })
+          : undefined;
+        await upsertBlobToDrive(accessToken, {
+          existingFileId: existingSceneId,
           name: filename,
           mimeType: imgBlob.type || 'image/png',
           blob: imgBlob,
@@ -649,7 +975,19 @@ export async function saveArchiveEntryToDrive(
       ZAMANSIZ_DRIVE_CAROUSEL_SUBFOLDER,
       projectFolderId,
     );
-    const uploadedCarousel = await uploadBlobToDrive(accessToken, {
+    const existingCarouselFiles = reuseExistingProjectFolder
+      ? await listDriveFolderChildren(accessToken, carouselSubfolderId).catch(
+          () => [],
+        )
+      : [];
+    const existingZipId = reuseExistingProjectFolder
+      ? findMatchingDriveFileForUpdate(existingCarouselFiles, {
+          preferredFileId: params.entry.driveCarouselZipFileId,
+          suffix: '.zip',
+        })
+      : undefined;
+    const uploadedCarousel = await upsertBlobToDrive(accessToken, {
+      existingFileId: existingZipId,
       name: `${slug}-${safeId}-carousel-4x5.zip`,
       mimeType: 'application/zip',
       blob: params.carouselZipBlob,
@@ -670,6 +1008,7 @@ export async function saveArchiveEntryToDrive(
     videoSizeBytes,
     syncedToDrive: true,
     driveFolderId: projectFolderId,
+    driveFolderName: projectFolderName,
     driveVideoFileId,
     driveVideoWebViewLink,
     driveCarouselZipFileId,
@@ -687,7 +1026,14 @@ export async function saveArchiveEntryToDrive(
   const jsonBlob = new Blob([JSON.stringify(payload)], {
     type: 'application/json',
   });
-  const uploadedSnapshot = await uploadBlobToDrive(accessToken, {
+  const existingSnapshotId = reuseExistingProjectFolder
+    ? findMatchingDriveFileForUpdate(existingRootChildren, {
+        preferredFileId: params.entry.driveSnapshotFileId,
+        suffix: ZAMANSIZ_ARCHIVE_JSON_SUFFIX,
+      })
+    : undefined;
+  const uploadedSnapshot = await upsertBlobToDrive(accessToken, {
+    existingFileId: existingSnapshotId,
     name: `${slug}-${safeId}${ZAMANSIZ_ARCHIVE_JSON_SUFFIX}`,
     mimeType: 'application/json',
     blob: jsonBlob,
@@ -733,6 +1079,9 @@ export async function listDriveArchiveEntries(
     );
   }
 
+  const folderNameById = new Map<string, string>(
+    (foldersData.files ?? []).map((f) => [f.id, f.name]),
+  );
   const parentIdsToScan = [
     rootId,
     ...(foldersData.files ?? []).map((f) => f.id),
@@ -782,7 +1131,8 @@ export async function listDriveArchiveEntries(
     const itemFolderId = file.parents?.[0] || rootId;
     const parsed = parseDriveArchiveAppProperties(file, itemFolderId);
     if (parsed) {
-      entries.push(parsed);
+      const folderName = folderNameById.get(itemFolderId);
+      entries.push(folderName ? {...parsed, driveFolderName: folderName} : parsed);
     } else {
       fallbackFiles.push(file);
     }
@@ -794,10 +1144,12 @@ export async function listDriveArchiveEntries(
       const text = await downloadDriveFileText(accessToken, file.id);
       const record = parseDriveArchiveRecord(JSON.parse(text));
       if (record) {
+        const itemFolderId = file.parents?.[0] || rootId;
         entries.push({
           ...record.entry,
           syncedToDrive: true,
-          driveFolderId: file.parents?.[0] || rootId,
+          driveFolderId: itemFolderId,
+          driveFolderName: folderNameById.get(itemFolderId),
           driveSnapshotFileId: file.id,
         });
       }

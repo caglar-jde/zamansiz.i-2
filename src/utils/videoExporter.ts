@@ -79,6 +79,8 @@ export interface VideoExportOptions {
   videoTitle?: string;
   brandHandle?: string;
   includeIntroOutro?: boolean;
+  includeIntro?: boolean;
+  includeOutro?: boolean;
   introDurationSec?: number;
   outroDurationSec?: number;
   scenePauseSec?: number;
@@ -774,7 +776,9 @@ export async function exportVerticalMp4Video(
     languageMode = 'tr',
     videoTitle = '',
     brandHandle = '@zamansiz.i',
-    includeIntroOutro = true,
+    includeIntroOutro,
+    includeIntro,
+    includeOutro,
     introDurationSec = DEFAULT_INTRO_DURATION_SEC,
     outroDurationSec = DEFAULT_OUTRO_DURATION_SEC,
     scenePauseSec = 0.55,
@@ -887,6 +891,8 @@ export async function exportVerticalMp4Video(
         durationSec: baseSceneDurations[idx],
       })),
       includeIntroOutro,
+      includeIntro,
+      includeOutro,
       introDurationSec,
       outroDurationSec,
     });

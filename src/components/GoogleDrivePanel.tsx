@@ -7,38 +7,48 @@ import {
   ExternalLink,
   Film,
   FolderOpen,
+  FolderPlus,
   HardDrive,
   Layers,
   Loader2,
   LogOut,
   RefreshCw,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   DriveUnauthorizedError,
   clearGoogleDriveAccessToken,
+  createFreshDriveProjectFolder,
   deleteDriveFileById,
   downloadDriveFileText,
   ensureDriveFolder,
-  ensureDriveProjectFolder,
   getGoogleDriveAccessToken,
   googleDriveSignIn,
   initGoogleDriveAuth,
+  listDriveFolderChildren,
   listStudioDriveFiles,
+  loadDriveArchiveSnapshot,
   logoutGoogleDrive,
+  renameDriveProjectFolder,
   subscribeGoogleDriveAuthChange,
-  uploadBlobToDrive,
+  upsertBlobToDrive,
   type DriveFileItem,
 } from '../services/googleDriveAuth';
 import {
+  ZAMANSIZ_ARCHIVE_JSON_SUFFIX,
   ZAMANSIZ_DRIVE_CAROUSEL_SUBFOLDER,
   ZAMANSIZ_DRIVE_ROOT_FOLDER,
   ZAMANSIZ_DRIVE_SCENES_SUBFOLDER,
+  ZAMANSIZ_DRIVE_TARGET_FOLDER_ID,
   ZAMANSIZ_DRIVE_TARGET_FOLDER_URL,
+  findMatchingDriveFileForUpdate,
   formatDriveFileSize,
   parseSavedDriveProject,
+  type ActiveDriveProjectContext,
   type SavedDriveProjectPayload,
 } from '../utils/googleDriveUtils';
+import {sanitizeSceneAudiosMap} from '../utils/videoArchiveDb';
 import {toEnglishAsciiSlug} from '../utils/filenameUtils';
 import {
   buildCarouselZipFilename,
@@ -51,6 +61,8 @@ interface GoogleDrivePanelProps {
   topicInput: string;
   topicFilenameSlug: string;
   category: string;
+  selectedPresetId?: string;
+  sceneAudios?: Record<number, string>;
   scenes: Array<{
     id: number;
     title: string;
@@ -68,7 +80,19 @@ interface GoogleDrivePanelProps {
   hashtagsLine: string;
   reflectionQuestion: string;
   onRenderReelsBlob: (onProgress: (pct: number) => void) => Promise<Blob>;
-  onLoadProjectFromDrive: (project: SavedDriveProjectPayload) => void;
+  onLoadProjectFromDrive: (
+    project: SavedDriveProjectPayload,
+    driveContext?: ActiveDriveProjectContext,
+  ) => void;
+  activeDriveProject: ActiveDriveProjectContext | null;
+  onActiveDriveProjectChange: (next: ActiveDriveProjectContext | null) => void;
+  onDriveProjectUpdated?: (info: {
+    folderId: string;
+    folderName: string;
+    archiveEntryId?: string;
+    updatedAt: string;
+    videoSizeBytes?: number;
+  }) => void;
 }
 
 async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
@@ -82,6 +106,8 @@ export function GoogleDrivePanel({
   topicInput,
   topicFilenameSlug,
   category,
+  selectedPresetId,
+  sceneAudios,
   scenes,
   carouselSlides,
   reelsCaption,
@@ -90,6 +116,9 @@ export function GoogleDrivePanel({
   reflectionQuestion,
   onRenderReelsBlob,
   onLoadProjectFromDrive,
+  activeDriveProject,
+  onActiveDriveProjectChange,
+  onDriveProjectUpdated,
 }: GoogleDrivePanelProps) {
   const [needsAuth, setNeedsAuth] = useState(true);
   const [user, setUser] = useState<User | null>(null);
@@ -104,7 +133,7 @@ export function GoogleDrivePanel({
   );
   const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [uploadMode, setUploadMode] = useState<
-    'idle' | 'pack' | 'reels' | 'load' | 'delete'
+    'idle' | 'pack' | 'pack-update' | 'reels' | 'reels-update' | 'load' | 'delete'
   >('idle');
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -211,19 +240,10 @@ export function GoogleDrivePanel({
     'zamansiz-icerik',
   );
 
-  const ensureTopicSubfolder = async (
-    token: string,
-  ): Promise<{folderId: string; folderName: string; folderLink: string}> => {
-    return ensureDriveProjectFolder(
-      token,
-      videoTitle || topicInput || 'Reel',
-      new Date().toISOString(),
-    );
-  };
-
   const uploadSceneFramesToSubfolder = async (
     token: string,
     projectFolderId: string,
+    updateInPlace: boolean,
   ): Promise<number> => {
     const frames = scenes.filter(
       (s) =>
@@ -240,14 +260,28 @@ export function GoogleDrivePanel({
       ZAMANSIZ_DRIVE_SCENES_SUBFOLDER,
       projectFolderId,
     );
+    const existingSceneFiles = updateInPlace
+      ? await listDriveFolderChildren(token, scenesSubfolderId).catch(() => [])
+      : [];
     let uploadedCount = 0;
     for (let i = 0; i < frames.length; i += 1) {
       const sc = frames[i];
-      setStatusMessage(`Sahne görselleri yükleniyor (${i + 1}/${frames.length})...`);
+      setStatusMessage(
+        `Sahne görselleri ${updateInPlace ? 'güncelleniyor' : 'yükleniyor'} (${i + 1}/${frames.length})...`,
+      );
       const blob = await dataUrlToBlob(sc.image!);
+      const slot = String(i + 1).padStart(2, '0');
       const sceneSlug = toEnglishAsciiSlug(sc.title || `sahne-${i + 1}`, `sahne-${i + 1}`);
-      await uploadBlobToDrive(token, {
-        name: `${String(i + 1).padStart(2, '0')}-${sceneSlug}.png`,
+      const filename = `${slot}-${sceneSlug}.png`;
+      const existingFileId = updateInPlace
+        ? findMatchingDriveFileForUpdate(existingSceneFiles, {
+            exactName: filename,
+            slotRegex: new RegExp(`^${slot}-.*\\.png$`, 'i'),
+          })
+        : undefined;
+      await upsertBlobToDrive(token, {
+        existingFileId,
+        name: filename,
         mimeType: blob.type || 'image/png',
         blob,
         parentFolderId: scenesSubfolderId,
@@ -257,23 +291,49 @@ export function GoogleDrivePanel({
     return uploadedCount;
   };
 
-  const handleSavePackToDrive = async () => {
+  const handleSavePackToDrive = async (mode: 'create' | 'update' = 'create') => {
     const token = getGoogleDriveAccessToken();
     if (!token) {
       setNeedsAuth(true);
       return;
     }
 
+    const isUpdate = mode === 'update' && Boolean(activeDriveProject?.folderId);
     setErrorMsg(null);
     setSuccessInfo(null);
-    setUploadMode('pack');
-    setStatusMessage("Google Drive'da proje klasörü hazırlanıyor...");
+    setUploadMode(isUpdate ? 'pack-update' : 'pack');
+    setStatusMessage(
+      isUpdate
+        ? `"${activeDriveProject!.folderName}" klasöründeki mevcut proje güncelleniyor...`
+        : "Google Drive'da güncel tarihli yeni proje klasörü açılıyor...",
+    );
 
     try {
-      const {folderId, folderName, folderLink} = await ensureTopicSubfolder(token);
+      const targetFolder = isUpdate
+        ? await renameDriveProjectFolder(
+            token,
+            activeDriveProject!.folderId,
+            videoTitle || topicInput || 'Reel',
+            new Date().toISOString(),
+          )
+        : await createFreshDriveProjectFolder(
+            token,
+            videoTitle || topicInput || 'Reel',
+            new Date().toISOString(),
+          );
+      const {folderId, folderName, folderLink} = targetFolder;
 
-      // 1. Save editable Zamansız'ı project snapshot JSON
-      setStatusMessage('Proje senaryo dosyası Drive’a yükleniyor...');
+      const existingRootFiles = isUpdate
+        ? await listDriveFolderChildren(token, folderId).catch(() => [])
+        : [];
+
+      // 1. Save or update editable Zamansız'ı project snapshot JSON (including portable voiceover audios)
+      setStatusMessage(
+        isUpdate
+          ? 'Proje senaryo ve ses dosyası Drive’da güncelleniyor...'
+          : 'Proje senaryo ve ses dosyası Drive’a yükleniyor...',
+      );
+      const portableSceneAudios = sanitizeSceneAudiosMap(sceneAudios);
       const projectPayload: SavedDriveProjectPayload = {
         version: 1,
         savedAt: new Date().toISOString(),
@@ -281,6 +341,7 @@ export function GoogleDrivePanel({
         videoSubtitle,
         topicInput,
         category,
+        selectedPresetId,
         scenes: scenes.map((s) => ({
           id: s.id,
           title: s.title,
@@ -291,12 +352,23 @@ export function GoogleDrivePanel({
           carouselHeadline: s.carouselHeadline,
           carouselSummary: s.carouselSummary,
         })),
+        sceneAudios:
+          Object.keys(portableSceneAudios).length > 0
+            ? portableSceneAudios
+            : undefined,
         reelsCaption,
         carouselCaption,
         hashtagsLine,
         reflectionQuestion,
       };
-      await uploadBlobToDrive(token, {
+      const existingJsonId = isUpdate
+        ? findMatchingDriveFileForUpdate(existingRootFiles, {
+            preferredFileId: activeDriveProject?.projectJsonFileId,
+            suffix: '.zamansiz.json',
+          })
+        : undefined;
+      const savedJsonFile = await upsertBlobToDrive(token, {
+        existingFileId: existingJsonId,
         name: `${asciiTopicSlug}.zamansiz.json`,
         mimeType: 'application/json',
         blob: new Blob([JSON.stringify(projectPayload, null, 2)], {
@@ -305,8 +377,12 @@ export function GoogleDrivePanel({
         parentFolderId: folderId,
       });
 
-      // 2. Save Social Captions & Hashtags TXT
-      setStatusMessage('Paylaşım açıklamaları ve hashtagler yükleniyor...');
+      // 2. Save or update Social Captions & Hashtags TXT
+      setStatusMessage(
+        isUpdate
+          ? 'Paylaşım açıklamaları ve hashtagler güncelleniyor...'
+          : 'Paylaşım açıklamaları ve hashtagler yükleniyor...',
+      );
       const copyDocument = [
         `KONU: ${videoTitle}`,
         '',
@@ -320,20 +396,27 @@ export function GoogleDrivePanel({
         hashtagsLine.trim(),
       ].join('\n');
 
-      await uploadBlobToDrive(token, {
+      const existingCaptionsId = isUpdate
+        ? findMatchingDriveFileForUpdate(existingRootFiles, {
+            suffix: '-captions.txt',
+          })
+        : undefined;
+      await upsertBlobToDrive(token, {
+        existingFileId: existingCaptionsId,
         name: `${asciiTopicSlug}-captions.txt`,
         mimeType: 'text/plain',
         blob: new Blob([copyDocument], {type: 'text/plain;charset=utf-8'}),
         parentFolderId: folderId,
       });
 
-      // 3. Upload rendered Scene PNGs into `<Proje - Tarih> / Sahneler/`
+      // 3. Upload or update rendered Scene PNGs into `<Proje - Tarih> / Sahneler/`
       const uploadedScenesCount = await uploadSceneFramesToSubfolder(
         token,
         folderId,
+        isUpdate,
       );
 
-      // 4. Upload numbered 4:5 Carousel PNG slides + ZIP into `<Proje - Tarih> / 4x5 Post/`
+      // 4. Upload or update numbered 4:5 Carousel PNG slides + ZIP into `<Proje - Tarih> / 4x5 Post/`
       const slideAssets: Array<{filename: string; source: Blob}> = [];
       if (carouselSlides.length > 0) {
         const carouselSubfolderId = await ensureDriveFolder(
@@ -341,15 +424,28 @@ export function GoogleDrivePanel({
           ZAMANSIZ_DRIVE_CAROUSEL_SUBFOLDER,
           folderId,
         );
+        const existingCarouselFiles = isUpdate
+          ? await listDriveFolderChildren(token, carouselSubfolderId).catch(
+              () => [],
+            )
+          : [];
         for (let i = 0; i < carouselSlides.length; i += 1) {
           const slide = carouselSlides[i];
           setStatusMessage(
-            `4:5 Post slaytları yükleniyor (${i + 1}/${carouselSlides.length})...`,
+            `4:5 Post slaytları ${isUpdate ? 'güncelleniyor' : 'yükleniyor'} (${i + 1}/${carouselSlides.length})...`,
           );
           const slideBlob = await dataUrlToBlob(slide.dataUrl);
-          const slideFilename = `${asciiTopicSlug}-${String(i + 1).padStart(2, '0')}-${toEnglishAsciiSlug(String(slide.id), `slide-${i + 1}`)}.png`;
+          const slot = String(i + 1).padStart(2, '0');
+          const slideFilename = `${asciiTopicSlug}-${slot}-${toEnglishAsciiSlug(String(slide.id), `slide-${i + 1}`)}.png`;
           slideAssets.push({filename: slideFilename, source: slideBlob});
-          await uploadBlobToDrive(token, {
+          const existingSlideId = isUpdate
+            ? findMatchingDriveFileForUpdate(existingCarouselFiles, {
+                exactName: slideFilename,
+                slotRegex: new RegExp(`-${slot}-.*\\.png$`, 'i'),
+              })
+            : undefined;
+          await upsertBlobToDrive(token, {
+            existingFileId: existingSlideId,
             name: slideFilename,
             mimeType: 'image/png',
             blob: slideBlob,
@@ -357,9 +453,19 @@ export function GoogleDrivePanel({
           });
         }
 
-        setStatusMessage('Mobil tek tıkla indirme için slayt paketi (.zip) yükleniyor...');
+        setStatusMessage(
+          isUpdate
+            ? 'Slayt paketi (.zip) Drive’da güncelleniyor...'
+            : 'Mobil tek tıkla indirme için slayt paketi (.zip) yükleniyor...',
+        );
         const zipBlob = await createAssetsZipBlob(slideAssets);
-        await uploadBlobToDrive(token, {
+        const existingZipId = isUpdate
+          ? findMatchingDriveFileForUpdate(existingCarouselFiles, {
+              suffix: '.zip',
+            })
+          : undefined;
+        await upsertBlobToDrive(token, {
+          existingFileId: existingZipId,
           name: buildCarouselZipFilename(asciiTopicSlug),
           mimeType: 'application/zip',
           blob: zipBlob,
@@ -367,8 +473,29 @@ export function GoogleDrivePanel({
         });
       }
 
+      const updatedAtIso = new Date().toISOString();
+      onActiveDriveProjectChange({
+        folderId,
+        folderName,
+        folderLink,
+        projectJsonFileId: savedJsonFile.id,
+        archiveEntryId: isUpdate ? activeDriveProject?.archiveEntryId : undefined,
+        originalTitle: videoTitle || topicInput || folderName,
+        loadedAt: updatedAtIso,
+      });
+      if (isUpdate) {
+        onDriveProjectUpdated?.({
+          folderId,
+          folderName,
+          archiveEntryId: activeDriveProject?.archiveEntryId,
+          updatedAt: updatedAtIso,
+        });
+      }
+
       setSuccessInfo({
-        message: `"${targetFolderName} / ${folderName}" klasörüne senaryo, ${uploadedScenesCount} sahne görseli (${ZAMANSIZ_DRIVE_SCENES_SUBFOLDER}/) ve ${carouselSlides.length} slaytlık 4:5 Post (${ZAMANSIZ_DRIVE_CAROUSEL_SUBFOLDER}/) kaydedildi.`,
+        message: isUpdate
+          ? `"${targetFolderName} / ${folderName}" klasöründeki mevcut proje (senaryo, ${uploadedScenesCount} sahne görseli ve ${carouselSlides.length} slaytlık 4:5 Post) güncellendi.`
+          : `Güncel tarihle yeni "${targetFolderName} / ${folderName}" klasörüne senaryo, ${uploadedScenesCount} sahne görseli ve ${carouselSlides.length} slaytlık 4:5 Post sıfırdan kaydedildi.`,
         folderLink,
       });
       await loadFiles(token);
@@ -387,16 +514,17 @@ export function GoogleDrivePanel({
     }
   };
 
-  const handleSaveReelsToDrive = async () => {
+  const handleSaveReelsToDrive = async (mode: 'create' | 'update' = 'create') => {
     const token = getGoogleDriveAccessToken();
     if (!token) {
       setNeedsAuth(true);
       return;
     }
 
+    const isUpdate = mode === 'update' && Boolean(activeDriveProject?.folderId);
     setErrorMsg(null);
     setSuccessInfo(null);
-    setUploadMode('reels');
+    setUploadMode(isUpdate ? 'reels-update' : 'reels');
     setStatusMessage('Reels videosu ses ve müzikle dışa aktarılıyor (%0)...');
 
     try {
@@ -406,9 +534,34 @@ export function GoogleDrivePanel({
         );
       });
 
-      setStatusMessage("Reels videosu (.mp4) proje klasörüne yükleniyor...");
-      const {folderId, folderName, folderLink} = await ensureTopicSubfolder(token);
-      const uploaded = await uploadBlobToDrive(token, {
+      setStatusMessage(
+        isUpdate
+          ? `"${activeDriveProject!.folderName}" klasöründeki video güncelleniyor...`
+          : "Reels videosu (.mp4) güncel tarihli yeni klasöre yükleniyor...",
+      );
+      const targetFolder = isUpdate
+        ? await renameDriveProjectFolder(
+            token,
+            activeDriveProject!.folderId,
+            videoTitle || topicInput || 'Reel',
+            new Date().toISOString(),
+          )
+        : await createFreshDriveProjectFolder(
+            token,
+            videoTitle || topicInput || 'Reel',
+            new Date().toISOString(),
+          );
+      const {folderId, folderName, folderLink} = targetFolder;
+
+      const existingRootFiles = isUpdate
+        ? await listDriveFolderChildren(token, folderId).catch(() => [])
+        : [];
+      const existingVideoId = isUpdate
+        ? findMatchingDriveFileForUpdate(existingRootFiles, {suffix: '.mp4'})
+        : undefined;
+
+      const uploaded = await upsertBlobToDrive(token, {
+        existingFileId: existingVideoId,
         name: `${asciiTopicSlug}.mp4`,
         mimeType: videoBlob.type || 'video/mp4',
         blob: videoBlob,
@@ -418,10 +571,35 @@ export function GoogleDrivePanel({
       const uploadedScenesCount = await uploadSceneFramesToSubfolder(
         token,
         folderId,
+        isUpdate,
       );
 
+      const updatedAtIso = new Date().toISOString();
+      onActiveDriveProjectChange({
+        folderId,
+        folderName,
+        folderLink,
+        projectJsonFileId: isUpdate
+          ? activeDriveProject?.projectJsonFileId
+          : undefined,
+        archiveEntryId: isUpdate ? activeDriveProject?.archiveEntryId : undefined,
+        originalTitle: videoTitle || topicInput || folderName,
+        loadedAt: updatedAtIso,
+      });
+      if (isUpdate) {
+        onDriveProjectUpdated?.({
+          folderId,
+          folderName,
+          archiveEntryId: activeDriveProject?.archiveEntryId,
+          updatedAt: updatedAtIso,
+          videoSizeBytes: videoBlob.size,
+        });
+      }
+
       setSuccessInfo({
-        message: `"${uploaded.name}" ve ${uploadedScenesCount} sahne görseli "${targetFolderName} / ${folderName}" klasörüne yedeklendi.`,
+        message: isUpdate
+          ? `"${targetFolderName} / ${folderName}" klasöründeki "${uploaded.name}" videosu ve ${uploadedScenesCount} sahne görseli güncellendi.`
+          : `"${uploaded.name}" ve ${uploadedScenesCount} sahne görseli güncel tarihli yeni "${targetFolderName} / ${folderName}" klasörüne kaydedildi.`,
         folderLink,
       });
       await loadFiles(token);
@@ -440,7 +618,11 @@ export function GoogleDrivePanel({
     }
   };
 
-  const handleLoadProjectFile = async (fileId: string, displayName: string) => {
+  const handleLoadProjectFile = async (
+    fileId: string,
+    displayName: string,
+    sourceItem?: DriveFileItem,
+  ) => {
     const token = getGoogleDriveAccessToken();
     if (!token) {
       setNeedsAuth(true);
@@ -461,9 +643,105 @@ export function GoogleDrivePanel({
           'Seçilen dosya geçerli bir Zamansız’ı proje dosyası formatında değil.',
         );
       }
-      onLoadProjectFromDrive(project);
+
+      const isFolderSource =
+        sourceItem?.mimeType === 'application/vnd.google-apps.folder';
+      const parentFolderId = isFolderSource
+        ? sourceItem.id
+        : sourceItem?.parents?.[0] &&
+            sourceItem.parents[0] !== ZAMANSIZ_DRIVE_TARGET_FOLDER_ID
+          ? sourceItem.parents[0]
+          : undefined;
+      // If this older .zamansiz.json doesn't embed sceneAudios yet, recover them
+      // from a sibling .archive.json in the same Drive folder so editing never re-spends TTS credits.
+      const existingAudios = sanitizeSceneAudiosMap(project.sceneAudios);
+      const missingAnyAudio = project.scenes.some(
+        (sc) => sc.voiceover.trim().length > 0 && !existingAudios[sc.id],
+      );
+      if (missingAnyAudio && parentFolderId) {
+        try {
+          const siblingFiles = await listDriveFolderChildren(
+            token,
+            parentFolderId,
+          );
+          const archiveFileId = findMatchingDriveFileForUpdate(siblingFiles, {
+            suffix: ZAMANSIZ_ARCHIVE_JSON_SUFFIX,
+          });
+          if (archiveFileId) {
+            const archivePayload = await loadDriveArchiveSnapshot(
+              token,
+              archiveFileId,
+            );
+            const archiveAudios = sanitizeSceneAudiosMap(
+              archivePayload?.snapshot?.sceneAudios,
+            );
+            if (Object.keys(archiveAudios).length > 0) {
+              const archiveScenes = archivePayload?.snapshot?.scenes ?? [];
+              const mergedAudios: Record<number, string> = {...existingAudios};
+              for (const sc of project.scenes) {
+                if (mergedAudios[sc.id]) continue;
+                const trimmed = sc.voiceover.trim();
+                if (!trimmed) continue;
+                const sameId = archiveScenes.find((a) => a.id === sc.id);
+                if (
+                  sameId &&
+                  sameId.voiceover.trim() === trimmed &&
+                  archiveAudios[sameId.id]
+                ) {
+                  mergedAudios[sc.id] = archiveAudios[sameId.id];
+                } else {
+                  const sameText = archiveScenes.find(
+                    (a) =>
+                      a.voiceover.trim() === trimmed &&
+                      Boolean(archiveAudios[a.id]),
+                  );
+                  if (sameText) {
+                    mergedAudios[sc.id] = archiveAudios[sameText.id];
+                  }
+                }
+              }
+              if (Object.keys(mergedAudios).length > 0) {
+                project.sceneAudios = mergedAudios;
+              }
+            }
+            if (
+              !project.selectedPresetId &&
+              archivePayload?.snapshot?.selectedPresetId
+            ) {
+              project.selectedPresetId =
+                archivePayload.snapshot.selectedPresetId;
+            }
+          }
+        } catch (err) {
+          if (err instanceof DriveUnauthorizedError) throw err;
+          // Non-fatal: proceed with loaded .zamansiz.json
+        }
+      }
+
+      const driveContext: ActiveDriveProjectContext | undefined = parentFolderId
+        ? {
+            folderId: parentFolderId,
+            folderName: isFolderSource
+              ? sourceItem!.name
+              : project.videoTitle || displayName,
+            folderLink:
+              (isFolderSource ? sourceItem?.webViewLink : undefined) ||
+              `https://drive.google.com/drive/folders/${parentFolderId}`,
+            projectJsonFileId: fileId,
+            originalTitle: project.videoTitle,
+            loadedAt: new Date().toISOString(),
+          }
+        : undefined;
+
+      onLoadProjectFromDrive(project, driveContext);
+      const restoredAudioCount = Object.keys(
+        sanitizeSceneAudiosMap(project.sceneAudios),
+      ).length;
       setSuccessInfo({
-        message: `"${project.videoTitle}" projesi Google Drive'dan stüdyoya yüklendi.`,
+        message: driveContext
+          ? `"${project.videoTitle}" projesi${restoredAudioCount > 0 ? ` (${restoredAudioCount} mevcut sahne sesiyle — kredi harcanmadan)` : ''} stüdyoya yüklendi. Düzenleme sonrası "Drive'da Güncelle" ile mevcut klasörü güncelleyebilir veya "Drive'a Yeni Kaydet" ile güncel tarihli yeni kopya oluşturabilirsin.`
+          : `"${project.videoTitle}" projesi Google Drive'dan stüdyoya yüklendi.`,
+        folderLink: driveContext?.folderLink,
       });
     } catch (err) {
       if (err instanceof DriveUnauthorizedError) {
@@ -640,21 +918,108 @@ export function GoogleDrivePanel({
               </button>
             </div>
 
+            {activeDriveProject && (
+              <div className="mt-4 rounded-xl border border-[#B8893A]/45 bg-amber-50/75 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-amber-900">
+                      Drive&apos;dan Açılan Mevcut Proje
+                    </p>
+                    <p className="mt-0.5 truncate text-xs font-medium text-[#221F1C]">
+                      {activeDriveProject.folderName}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={activeDriveProject.folderLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-700/30 bg-white px-2.5 py-1 text-[11px] font-medium text-amber-950 hover:bg-amber-100/60"
+                    >
+                      <span>Klasörü Aç</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => onActiveDriveProjectChange(null)}
+                      disabled={uploadMode !== 'idle'}
+                      title="Mevcut Drive klasörü bağlantısını kaldır"
+                      className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-[11px] font-medium text-stone-600 hover:bg-stone-100 disabled:opacity-50 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                      <span>Bağlantıyı Kaldır</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSavePackToDrive('update')}
+                    disabled={uploadMode !== 'idle'}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-amber-800 bg-amber-800 px-4 py-3 text-left text-white hover:bg-amber-900 disabled:opacity-60 transition-colors cursor-pointer"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <RefreshCw className="h-3.5 w-3.5 text-amber-200" />
+                        <span>Drive&apos;da Güncelle (Mevcut Veriyi Üzerine Yaz)</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-amber-100/90">
+                        Senaryo, sahneler ve {carouselSlides.length} slaytlık 4:5 Postu mevcut klasörde günceller
+                      </p>
+                    </div>
+                    {uploadMode === 'pack-update' && (
+                      <Loader2 className="h-4 w-4 animate-spin text-amber-200 shrink-0" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveReelsToDrive('update')}
+                    disabled={uploadMode !== 'idle'}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-amber-700/60 bg-white px-4 py-3 text-left text-amber-950 hover:bg-amber-50 disabled:opacity-60 transition-colors cursor-pointer"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <Film className="h-3.5 w-3.5 text-amber-800" />
+                        <span>Reels Videosunu (.mp4) Drive&apos;da Güncelle</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-stone-600">
+                        Güncel videoyu mevcut klasördeki .mp4 dosyasının üzerine yazar
+                      </p>
+                    </div>
+                    {uploadMode === 'reels-update' && (
+                      <Loader2 className="h-4 w-4 animate-spin text-amber-800 shrink-0" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#221F1C]/12 pt-4 sm:grid-cols-2">
               <button
                 type="button"
-                onClick={handleSavePackToDrive}
+                onClick={() => void handleSavePackToDrive('create')}
                 disabled={uploadMode !== 'idle'}
                 className="flex items-center justify-between gap-3 rounded-xl border border-[#221F1C] bg-[#221F1C] px-4 py-3 text-left text-[#F5F0E6] hover:bg-[#3D3832] disabled:opacity-60 transition-colors cursor-pointer"
               >
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
-                    <Layers className="h-3.5 w-3.5 text-[#B8893A]" />
-                    <span>Kaydırmalı Post + Senaryoyu Drive&apos;a Kaydet</span>
+                    {activeDriveProject ? (
+                      <FolderPlus className="h-3.5 w-3.5 text-[#B8893A]" />
+                    ) : (
+                      <Layers className="h-3.5 w-3.5 text-[#B8893A]" />
+                    )}
+                    <span>
+                      {activeDriveProject
+                        ? "Drive'a Kaydet (Sıfırdan · Güncel Tarih)"
+                        : "Kaydırmalı Post + Senaryoyu Drive'a Kaydet"}
+                    </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-[#F5F0E6]/75">
-                    {carouselSlides.length} PNG slayt + toplu ZIP paketi + yeniden
-                    açılabilir proje dosyası
+                    {activeDriveProject
+                      ? `Bugünün tarihiyle yeni klasör açar; ${carouselSlides.length} slayt, ZIP ve senaryoyu sıfırdan kaydeder`
+                      : `${carouselSlides.length} PNG slayt + toplu ZIP paketi + yeniden açılabilir proje dosyası`}
                   </p>
                 </div>
                 {uploadMode === 'pack' && (
@@ -664,18 +1029,23 @@ export function GoogleDrivePanel({
 
               <button
                 type="button"
-                onClick={handleSaveReelsToDrive}
+                onClick={() => void handleSaveReelsToDrive('create')}
                 disabled={uploadMode !== 'idle'}
                 className="flex items-center justify-between gap-3 rounded-xl border border-[#221F1C]/20 bg-white px-4 py-3 text-left text-[#221F1C] hover:border-[#B8893A] disabled:opacity-60 transition-colors cursor-pointer"
               >
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     <Film className="h-3.5 w-3.5 text-[#B8893A]" />
-                    <span>Reels Videosunu (.mp4) Drive&apos;a Yedekle</span>
+                    <span>
+                      {activeDriveProject
+                        ? "Reels (.mp4) Yeni Klasöre Kaydet (Güncel Tarih)"
+                        : "Reels Videosunu (.mp4) Drive'a Yedekle"}
+                    </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-[#3D3832]">
-                    Videoyu seçili anlatıcı sesi &amp; müzikle üretip doğrudan
-                    klasöre yükler
+                    {activeDriveProject
+                      ? 'Mevcut klasöre dokunmadan bugünün tarihiyle yeni klasöre .mp4 olarak kaydeder'
+                      : 'Videoyu seçili anlatıcı sesi & müzikle üretip doğrudan klasöre yükler'}
                   </p>
                 </div>
                 {uploadMode === 'reels' && (
@@ -731,42 +1101,61 @@ export function GoogleDrivePanel({
                     ? file.id
                     : file.projectJsonFileId;
 
-                  return (
-                    <div
-                      key={file.id}
-                      className="flex flex-col justify-between gap-2 py-2.5 sm:flex-row sm:items-center"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-medium text-stone-900">
-                          {file.name}
-                        </p>
-                        <p className="mt-0.5 font-mono text-[10px] text-stone-500">
-                          {isFolder
-                            ? 'Proje Klasörü'
-                            : formatDriveFileSize(file.size)}{' '}
-                          {file.modifiedTime
-                            ? `· ${new Date(file.modifiedTime).toLocaleDateString('tr-TR')}`
-                            : ''}
-                        </p>
-                      </div>
+                    const isCurrentlyEditing =
+                      Boolean(activeDriveProject?.folderId) &&
+                      (file.id === activeDriveProject?.folderId ||
+                        (loadableProjectId &&
+                          loadableProjectId ===
+                            activeDriveProject?.projectJsonFileId));
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        {loadableProjectId && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleLoadProjectFile(
-                                loadableProjectId,
-                                file.projectJsonFileName || file.name,
-                              )
-                            }
-                            disabled={uploadMode !== 'idle'}
-                            className="inline-flex items-center gap-1 rounded-md border border-amber-700 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
-                          >
-                            <Download className="h-3 w-3" />
-                            <span>Stüdyoya Yükle</span>
-                          </button>
-                        )}
+                    return (
+                      <div
+                        key={file.id}
+                        className={`flex flex-col justify-between gap-2 py-2.5 sm:flex-row sm:items-center ${
+                          isCurrentlyEditing
+                            ? '-mx-2 rounded-lg bg-amber-50/70 px-2'
+                            : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <p className="truncate text-xs font-medium text-stone-900">
+                              {file.name}
+                            </p>
+                            {isCurrentlyEditing && (
+                              <span className="shrink-0 font-mono text-[10px] font-semibold text-amber-800">
+                                · Düzenleniyor
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 font-mono text-[10px] text-stone-500">
+                            {isFolder
+                              ? 'Proje Klasörü'
+                              : formatDriveFileSize(file.size)}{' '}
+                            {file.modifiedTime
+                              ? `· ${new Date(file.modifiedTime).toLocaleDateString('tr-TR')}`
+                              : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {loadableProjectId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleLoadProjectFile(
+                                  loadableProjectId,
+                                  file.projectJsonFileName || file.name,
+                                  file,
+                                )
+                              }
+                              disabled={uploadMode !== 'idle'}
+                              className="inline-flex items-center gap-1 rounded-md border border-amber-700 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Download className="h-3 w-3" />
+                              <span>Stüdyoya Yükle</span>
+                            </button>
+                          )}
                         {(file.webViewLink || isFolder) && (
                           <a
                             href={

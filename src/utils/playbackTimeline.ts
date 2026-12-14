@@ -31,9 +31,47 @@ export interface VideoTimeline {
   outroDurationSec: number;
 }
 
+export interface IntroOutroFlagInput {
+  includeIntro?: boolean;
+  includeOutro?: boolean;
+  includeIntroOutro?: boolean;
+}
+
+export interface ResolvedIntroOutroFlags {
+  includeIntro: boolean;
+  includeOutro: boolean;
+}
+
+/**
+ * Resolves independent intro/outro flags with full backward compatibility for
+ * legacy payloads that only stored the combined `includeIntroOutro` boolean.
+ * Defaults to Direct Hook mode (`includeIntro: false`, `includeOutro: true`)
+ * when no flags are provided.
+ */
+export function resolveIntroOutroFlags(
+  input: IntroOutroFlagInput,
+): ResolvedIntroOutroFlags {
+  const hasLegacy = typeof input.includeIntroOutro === 'boolean';
+  const includeIntro =
+    typeof input.includeIntro === 'boolean'
+      ? input.includeIntro
+      : hasLegacy
+        ? Boolean(input.includeIntroOutro)
+        : false;
+  const includeOutro =
+    typeof input.includeOutro === 'boolean'
+      ? input.includeOutro
+      : hasLegacy
+        ? Boolean(input.includeIntroOutro)
+        : true;
+  return {includeIntro, includeOutro};
+}
+
 export interface BuildTimelineOptions {
   scenes: TimelineSceneDurationInput[];
-  includeIntroOutro: boolean;
+  includeIntroOutro?: boolean;
+  includeIntro?: boolean;
+  includeOutro?: boolean;
   introDurationSec?: number;
   outroDurationSec?: number;
 }
@@ -47,15 +85,15 @@ export const INTRO_FADE_IN_SEC = 1.8;
 export function buildVideoTimeline(options: BuildTimelineOptions): VideoTimeline {
   const {
     scenes,
-    includeIntroOutro,
     introDurationSec = DEFAULT_INTRO_DURATION_SEC,
     outroDurationSec = DEFAULT_OUTRO_DURATION_SEC,
   } = options;
+  const {includeIntro, includeOutro} = resolveIntroOutroFlags(options);
 
   const segments: TimelineSegment[] = [];
   let cursor = 0;
 
-  if (includeIntroOutro && introDurationSec > 0) {
+  if (includeIntro && introDurationSec > 0) {
     const dur = Math.max(1.2, introDurationSec);
     segments.push({
       key: 'intro',
@@ -89,7 +127,7 @@ export function buildVideoTimeline(options: BuildTimelineOptions): VideoTimeline
   let outroStartSec: number | null = null;
   let actualOutroDur = 0;
 
-  if (includeIntroOutro && outroDurationSec > 0) {
+  if (includeOutro && outroDurationSec > 0) {
     const dur = Math.max(2.5, outroDurationSec);
     outroStartSec = cursor;
     actualOutroDur = dur;
@@ -187,18 +225,17 @@ export function computeMusicEnvelopePoints(options: {
   const points: MusicGainPoint[] = [];
 
   let baseReachedAt = 0;
-  if (timeline.introEndSec > 0) {
+  const openingSpanSec =
+    timeline.introEndSec > 0
+      ? timeline.introEndSec
+      : Math.min(DEFAULT_INTRO_DURATION_SEC, total * 0.45);
+  if (openingSpanSec > 0) {
     const introGentleTarget = Number((base * 0.72).toFixed(4));
-    const introMidFade = Math.min(INTRO_FADE_IN_SEC, timeline.introEndSec * 0.72);
+    const introMidFade = Math.min(INTRO_FADE_IN_SEC, openingSpanSec * 0.72);
     points.push({timeOffsetSec: 0, gain: 0.001});
     points.push({timeOffsetSec: introMidFade, gain: introGentleTarget});
-    points.push({timeOffsetSec: timeline.introEndSec, gain: base});
-    baseReachedAt = timeline.introEndSec;
-  } else {
-    const fadeInSec = Math.min(INTRO_FADE_IN_SEC, total * 0.2);
-    points.push({timeOffsetSec: 0, gain: 0.001});
-    points.push({timeOffsetSec: fadeInSec, gain: base});
-    baseReachedAt = fadeInSec;
+    points.push({timeOffsetSec: openingSpanSec, gain: base});
+    baseReachedAt = openingSpanSec;
   }
 
   if (timeline.outroStartSec !== null && timeline.outroDurationSec > 0) {
@@ -271,19 +308,21 @@ export function resolvePlayStartState(params: {
   previewPhase: TimelineSegmentKind;
   activeSceneIndex: number;
   sceneCount: number;
-  includeIntroOutro: boolean;
+  includeIntroOutro?: boolean;
+  includeIntro?: boolean;
+  includeOutro?: boolean;
   hasPlaybackCompleted: boolean;
 }): PlayStartDecision {
   const {
     previewPhase,
     activeSceneIndex,
     sceneCount,
-    includeIntroOutro,
     hasPlaybackCompleted,
   } = params;
+  const {includeIntro, includeOutro} = resolveIntroOutroFlags(params);
 
   if (hasPlaybackCompleted) {
-    if (includeIntroOutro) {
+    if (includeIntro) {
       return {
         nextPhase: 'intro',
         nextSceneIndex: 0,
@@ -297,7 +336,15 @@ export function resolvePlayStartState(params: {
     };
   }
 
-  if (!includeIntroOutro && previewPhase !== 'scene') {
+  if (previewPhase === 'intro' && !includeIntro) {
+    return {
+      nextPhase: 'scene',
+      nextSceneIndex: 0,
+      shouldResetCompletedFlag: false,
+    };
+  }
+
+  if (previewPhase === 'outro' && !includeOutro) {
     return {
       nextPhase: 'scene',
       nextSceneIndex: Math.max(0, Math.min(sceneCount - 1, activeSceneIndex)),

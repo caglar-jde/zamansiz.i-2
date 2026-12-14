@@ -59,6 +59,18 @@ test('parseStudioDraft validates and sanitizes saved studio draft payloads', () 
   assert.equal(parsed.musicVolume, 0.22);
   assert.equal(parsed.scenes.length, 1);
   assert.equal(parsed.carouselCoverOverride?.title, 'Kapak');
+  assert.equal(parsed.includeIntro, true);
+  assert.equal(parsed.includeOutro, true);
+
+  const directHookParsed = parseStudioDraft({
+    ...raw,
+    includeIntroOutro: false,
+    includeIntro: false,
+    includeOutro: true,
+  });
+  assert.ok(directHookParsed);
+  assert.equal(directHookParsed.includeIntro, false);
+  assert.equal(directHookParsed.includeOutro, true);
 });
 
 test('parseStudioDraft rejects invalid or empty payloads cleanly', () => {

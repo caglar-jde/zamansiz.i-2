@@ -153,3 +153,146 @@ test('parseDriveArchiveRecord validates archive JSON payloads', () => {
   assert.equal(parsed?.entry.syncedToDrive, true);
   assert.equal(parsed?.snapshot?.scenes.length, 1);
 });
+
+test('buildUniqueFreshDriveFolderName stamps today date and appends counter if already exists', async () => {
+  const {buildUniqueFreshDriveFolderName} = await import('./googleDriveUtils');
+  assert.equal(
+    buildUniqueFreshDriveFolderName(
+      'Kintsugi Sanatı',
+      ['Kintsugi Sanatı - 2026-12-10'],
+      '2026-12-14T10:00:00.000Z',
+    ),
+    'Kintsugi Sanatı - 2026-12-14',
+  );
+  assert.equal(
+    buildUniqueFreshDriveFolderName(
+      'Kintsugi Sanatı',
+      ['Kintsugi Sanatı - 2026-12-14', 'Kintsugi Sanatı - 2026-12-14 (2)'],
+      '2026-12-14T15:30:00.000Z',
+    ),
+    'Kintsugi Sanatı - 2026-12-14 (3)',
+  );
+});
+
+test('findMatchingDriveFileForUpdate matches existing files by ID, exact name, suffix, or slot prefix', async () => {
+  const {findMatchingDriveFileForUpdate} = await import('./googleDriveUtils');
+  const files = [
+    {id: 'f-folder', name: 'Sahneler', mimeType: 'application/vnd.google-apps.folder'},
+    {id: 'f-json', name: 'eski-baslik.zamansiz.json', mimeType: 'application/json'},
+    {id: 'f-txt', name: 'eski-baslik-captions.txt', mimeType: 'text/plain'},
+    {id: 'f-mp4', name: 'eski-baslik.mp4', mimeType: 'video/mp4'},
+    {id: 'f-scene1', name: '01-eski-sahne.png', mimeType: 'image/png'},
+  ];
+
+  assert.equal(
+    findMatchingDriveFileForUpdate(files, {preferredFileId: 'f-json'}),
+    'f-json',
+  );
+  assert.equal(
+    findMatchingDriveFileForUpdate(files, {suffix: '-captions.txt'}),
+    'f-txt',
+  );
+  assert.equal(
+    findMatchingDriveFileForUpdate(files, {suffix: '.mp4'}),
+    'f-mp4',
+  );
+  assert.equal(
+    findMatchingDriveFileForUpdate(files, {slotRegex: /^01-.*\.png$/i}),
+    'f-scene1',
+  );
+  assert.equal(
+    findMatchingDriveFileForUpdate(files, {exactName: 'Sahneler'}),
+    undefined,
+  );
+});
+
+test('buildUpdatedDriveFolderName updates title & date in-place without colliding with itself', async () => {
+  const {buildUpdatedDriveFolderName} = await import('./googleDriveUtils');
+  const siblings = [
+    {id: 'folder-current', name: 'Eski Başlık - 2026-12-10'},
+    {id: 'folder-other', name: 'Yeni Başlık - 2026-12-14'},
+  ];
+
+  // Renaming to a fresh title + today date when no OTHER folder uses that name
+  assert.equal(
+    buildUpdatedDriveFolderName(
+      'Altın Kırıklar',
+      siblings,
+      'folder-current',
+      '2026-12-14T12:00:00.000Z',
+    ),
+    'Altın Kırıklar - 2026-12-14',
+  );
+
+  // Updating the SAME folder again on the same day keeps its exact name (no "(2)")
+  assert.equal(
+    buildUpdatedDriveFolderName(
+      'Yeni Başlık',
+      siblings,
+      'folder-other',
+      '2026-12-14T12:00:00.000Z',
+    ),
+    'Yeni Başlık - 2026-12-14',
+  );
+
+  // Renaming to a name already used by a DIFFERENT folder appends "(2)"
+  assert.equal(
+    buildUpdatedDriveFolderName(
+      'Yeni Başlık',
+      siblings,
+      'folder-current',
+      '2026-12-14T12:00:00.000Z',
+    ),
+    'Yeni Başlık - 2026-12-14 (2)',
+  );
+});
+
+test('parseSavedDriveProject preserves portable sceneAudios and selectedPresetId while stripping blob: URLs', () => {
+  const parsed = parseSavedDriveProject({
+    videoTitle: 'Kintsugi Sanatı',
+    topicInput: 'Kintsugi',
+    selectedPresetId: 'elevenlabs_custom',
+    scenes: [
+      {id: 1, caption: 'Bir', voiceover: 'Birinci sahne'},
+      {id: 2, caption: 'İki', voiceover: 'İkinci sahne'},
+    ],
+    sceneAudios: {
+      1: 'data:audio/mpeg;base64,SUQz',
+      2: 'blob:http://localhost:3000/temp',
+    },
+    reelsCaption: '',
+    carouselCaption: '',
+    hashtagsLine: '',
+  });
+
+  assert.ok(parsed);
+  assert.equal(parsed?.selectedPresetId, 'elevenlabs_custom');
+  assert.deepEqual(parsed?.sceneAudios, {
+    1: 'data:audio/mpeg;base64,SUQz',
+  });
+});
+
+test('parseDriveArchiveAppProperties prefers newer file.modifiedTime over older appProperties.exportedAt', () => {
+  const parsed = parseDriveArchiveAppProperties(
+    {
+      id: 'snap-1',
+      name: 'zamanin-iflasi.archive.json',
+      modifiedTime: '2026-12-14T11:10:00.000Z',
+      appProperties: {
+        kind: 'zamansiz_archive_v1',
+        archiveId: 'entry-1',
+        topic: 'Zamanın İflâsı',
+        category: 'filozof',
+        visualDensity: 'dynamic',
+        exportedAt: '2026-12-13T09:00:00.000Z',
+      },
+    },
+    'folder-1',
+  );
+
+  assert.ok(parsed);
+  assert.equal(parsed?.exportedAt, '2026-12-14T11:10:00.000Z');
+});
+
+
+
