@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DIRECT_HOOK_OPENING_RULES,
+  RETENTION_ESCALATION_RULES,
+  SCRIPT_PROMPT_VERSION,
+  buildAllHookOptionsInstructions,
+  buildHookStyleInstruction,
+  buildSceneRoleRule,
+} from './scriptPromptRules.ts';
+
+test('SCRIPT_PROMPT_VERSION is bumped past v10 to invalidate legacy cached scripts', () => {
+  assert.ok(SCRIPT_PROMPT_VERSION >= 11);
+});
+
+test('DIRECT_HOOK_OPENING_RULES enforces 0.0s cold-open impact and bans slow cliché openings', () => {
+  assert.match(DIRECT_HOOK_OPENING_RULES, /0\.0 SANİYE/);
+  assert.match(DIRECT_HOOK_OPENING_RULES, /İlk 3–6 kelime/);
+  assert.match(DIRECT_HOOK_OPENING_RULES, /Hiç düşündün mü/);
+  assert.match(DIRECT_HOOK_OPENING_RULES, /Sahne 2/);
+});
+
+test('RETENTION_ESCALATION_RULES keeps every scene (2–5) at high emotional voltage with no mid-video drop', () => {
+  assert.match(RETENTION_ESCALATION_RULES, /ORTADA DÜŞÜŞ YOK/);
+  assert.match(RETENTION_ESCALATION_RULES, /Sahne 1/);
+  assert.match(RETENTION_ESCALATION_RULES, /Sahne 2/);
+  assert.match(RETENTION_ESCALATION_RULES, /Sahne 3/);
+  assert.match(RETENTION_ESCALATION_RULES, /Sahne 4/);
+  assert.match(RETENTION_ESCALATION_RULES, /Sahne 5/);
+  assert.match(RETENTION_ESCALATION_RULES, /6–10 kelimelik/);
+  assert.match(RETENTION_ESCALATION_RULES, /2–4 kelimelik/);
+});
+
+test('buildHookStyleInstruction produces distinct high-impact instructions for all 3 hook styles', () => {
+  const question = buildHookStyleInstruction('question');
+  const quote = buildHookStyleInstruction('philosopher_quote');
+  const confrontation = buildHookStyleInstruction('confrontation');
+
+  assert.match(question, /MERAK SORUSU/);
+  assert.match(question, /Hiç düşündün mü/);
+
+  assert.match(quote, /FİLOZOF ALINTISI/);
+  assert.match(quote, /Seneca/);
+
+  assert.match(confrontation, /YÜZLEŞME/);
+  assert.match(confrontation, /Sahne 2/);
+
+  assert.notEqual(question, quote);
+  assert.notEqual(question, confrontation);
+  assert.notEqual(quote, confrontation);
+});
+
+test('buildSceneRoleRule returns tailored high-tension instructions for all 5 scenes', () => {
+  const s1 = buildSceneRoleRule(0, 'confrontation');
+  const s2 = buildSceneRoleRule(1, 'question');
+  const s3 = buildSceneRoleRule(2, 'question');
+  const s4 = buildSceneRoleRule(3, 'question');
+  const s5 = buildSceneRoleRule(4, 'question');
+
+  assert.match(s1, /0\.0 SANİYE/);
+  assert.match(s1, /yüzleşme/i);
+  assert.match(s2, /SAHNE 2 ROLÜ/);
+  assert.match(s2, /pasif bir açıklama YAZMA/);
+  assert.match(s3, /SAHNE 3 ROLÜ/);
+  assert.match(s3, /KIRILMA ZİRVESİ/);
+  assert.match(s4, /SAHNE 4 ROLÜ/);
+  assert.match(s4, /SESSİZ DÖNÜŞÜM/);
+  assert.match(s5, /SAHNE 5 ROLÜ/);
+  assert.match(s5, /2–4 kelimelik/);
+});
+
+test('buildAllHookOptionsInstructions covers question, philosopher_quote, and confrontation', () => {
+  const instructions = buildAllHookOptionsInstructions();
+  assert.match(instructions, /style: "question"/);
+  assert.match(instructions, /style: "philosopher_quote"/);
+  assert.match(instructions, /style: "confrontation"/);
+});

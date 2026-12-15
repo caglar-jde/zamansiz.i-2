@@ -70,6 +70,7 @@ import {
 import {
   CONTENT_MAIN_TOPICS,
   DEFAULT_MAIN_TOPIC,
+  formatConciseTrendSummary,
   getMainTopic,
   isContentMainTopicId,
   isMainTopicId,
@@ -80,6 +81,14 @@ import {
   TURKISH_LONG_VOWEL_PROMPT_RULE,
   applyTurkishLongVowelMarksDeep,
 } from './src/utils/turkishLongVowels.ts';
+import {
+  DIRECT_HOOK_OPENING_RULES,
+  RETENTION_ESCALATION_RULES,
+  SCRIPT_PROMPT_VERSION,
+  buildAllHookOptionsInstructions,
+  buildHookStyleInstruction,
+  buildSceneRoleRule,
+} from './src/utils/scriptPromptRules.ts';
 import {
   ELEVENLABS_MODEL_ID,
   ELEVENLABS_OUTPUT_FORMAT,
@@ -560,7 +569,7 @@ async function startServer() {
         : [];
       const forceRefresh = Boolean(body.forceRefresh);
 
-      const cacheKey = `v4:${languageMode}:${mainTopicId}`;
+      const cacheKey = `v5:${languageMode}:${mainTopicId}`;
       const diskCachePath = path.join(
         TRENDING_CACHE_DIR,
         `${crypto.createHash('sha256').update(cacheKey).digest('hex')}.json`,
@@ -608,7 +617,7 @@ async function startServer() {
             `Seçebileceğin ana konular (id = ad): ${describeTopics(CONTENT_MAIN_TOPICS)}.`,
             'Google Arama verilerini kullanarak bu ana konuların tamamı arasından, şu an izlenme, izlenme süresi, kaydetme ve paylaşım performansı EN YÜKSEK olacağını öngördüğün tam 6 hikâye konusu seç ve en yüksek beklentiden başlayarak sırala.',
             '- Her konu için mainTopic alanına ait olduğu ana konunun id\'sini yaz (yalnızca yukarıdaki id\'lerden biri). Aynı ana konudan en fazla 2 konu olsun.',
-            '- trendReason: bu konunun neden şu an yüksek performans göstereceğini 1 kısa cümleyle söyle.',
+            '- trendReason: EN FAZLA 5–8 KELİME (en fazla 52 karakter), günlük ve sade dilde tek satırlık özet yaz; videonun ne anlattığını hemen anlaşılır kıl. "Modern bireylerin...", "yüksek kaydetme alıyor", "sosyal medyada çok paylaşılıyor" gibi uzun analiz/pazarlama cümleleri YASAK.',
           ]
         : [
             `Ana Konu: ${mainTopic.labelTr}. Odak: ${mainTopic.promptFocus}`,
@@ -622,24 +631,24 @@ async function startServer() {
         ...scopeLines,
         isJapaneseFilter ? '' : 'Kintsugi konusunu önerme.',
         isEnglish
-          ? 'Dil: Tüm başlıkları (topic, shortLabel), pulseSummary, trendReason ve trendTag alanlarını doğal, edebi İNGİLİZCE yaz.'
-          : 'Dil: Tüm başlıkları (topic, shortLabel), pulseSummary, trendReason ve trendTag alanlarını doğal, çarpıcı TÜRKÇE yaz.',
+          ? 'Dil: Tüm başlıkları (topic, shortLabel), pulseSummary, trendReason ve trendTag alanlarını doğal, sade ve çarpıcı İNGİLİZCE yaz.'
+          : 'Dil: Tüm başlıkları (topic, shortLabel), pulseSummary, trendReason ve trendTag alanlarını doğal, sade ve çarpıcı TÜRKÇE yaz.',
         excludeClause,
         'Kurallar:',
         '- Her hikâye konusu ayrı bir videonun konusu olsun ve 6 konu birbirinin tekrarı ya da farklı ifadesi OLMASIN; her biri farklı bir kişi, olay, fikir veya duygu ele alsın.',
         '- Tarzları karıştır: bazıları gerçek bir kişi, olay veya deney anlatısı ("Kişi/Kavram: çarpıcı açılım" biçiminde), bazıları izleyicinin iç sesini yakalayan duygusal bir tespit, bazıları merak uyandıran bir soru olsun. Başlıkları bu ana konuya özgü, yepyeni cümlelerle kur.',
         '- Konular klişe olmasın; günümüz insanının gerçek ruh haline veya güncel tartışmalara dokunsun. Gerçek kişi, olay ve deneylerde uydurma ayrıntı verme.',
-        '- topic: video başlığı olacak netlikte, en fazla 70 karakter.',
+        '- topic: tek bakışta anlaşılacak netlikte, 4–8 kelime, en fazla 52 karakter olsun (uzun ve karmaşık cümleler YASAK).',
         '- shortLabel 2-4 kelimelik kısa etiket olsun.',
         isPopular
           ? ''
-          : '- trendReason: 1 kısa cümle; bu hikâyede ne anlatılacağını ve neden şu an ilgi gördüğünü söylesin.',
+          : '- trendReason: EN FAZLA 5–8 KELİME (en fazla 52 karakter), günlük ve sade dilde tek satırlık özet olsun; sadece bu hikâyede ne anlatıldığını netçe söylesin. "Modern bireylerin...", "yüksek kaydetme alıyor", "sosyal medyada çok paylaşılıyor" gibi uzun analiz cümleleri KESİNLİKLE YASAK.',
         isEnglish
           ? '- trendTag: 1-2 word English highlight (e.g. "High Saves", "Viral Hook", "Trending", "Deep Resonance").'
           : '- trendTag: 1-2 kelimelik TÜRKÇE vurgu; İngilizce kelime kullanma (ör. "Yüksek Kaydetme", "Viral Kanca", "Gündem", "Derin Etki", "Merak Kancası").',
         isPopular
-          ? '- pulseSummary: kısa video platformlarında şu an en çok izlenen tema eğilimini 1-2 cümleyle özetle.'
-          : '- pulseSummary: bu ana konuda sosyal medyada şu an öne çıkan eğilimi 1-2 cümleyle özetle.',
+          ? '- pulseSummary: kısa video platformlarında şu an en çok izlenen tema eğilimini tek kısa ve sade cümleyle (en fazla 16 kelime) özetle.'
+          : '- pulseSummary: bu ana konuda şu an öne çıkan eğilimi tek kısa ve sade cümleyle (en fazla 16 kelime) özetle.',
         '- Yanıt olarak SADECE geçerli bir JSON nesnesi döndür. Markdown kod bloğu veya açıklama yazma.',
         'JSON şeması:',
         isPopular
@@ -766,12 +775,15 @@ async function startServer() {
             shortLabel: String(item.shortLabel ?? topic.split(':')[0]).trim(),
             // The visual theme follows the story's own main topic
             category: getMainTopic(storyMainTopic).theme,
-            trendReason: String(
-              item.trendReason ??
-                (isEnglish
-                  ? 'Resonating across short-form philosophy & psychology feeds.'
-                  : 'Sosyal medyada yüksek kaydetme ve paylaşım potansiyeli taşıyor.'),
-            ).trim(),
+            trendReason: formatConciseTrendSummary(
+              String(
+                item.trendReason ??
+                  (isEnglish
+                    ? 'A quiet story for short-form reflection.'
+                    : 'Tek bakışta yakalayan kısa hikâye fikri.'),
+              ),
+              64,
+            ),
             trendTag: String(
               item.trendTag ?? (isEnglish ? 'Trending' : 'Gündem'),
             ).trim(),
@@ -959,12 +971,7 @@ async function startServer() {
       const visualDensity = body.visualDensity ?? 'dynamic';
       const languageMode = body.languageMode ?? 'tr';
 
-      const hookInstruction =
-        hookStyle === 'philosopher_quote'
-          ? 'Sahne 1 GİRİŞ KANCASI: Tam olarak seçilen konuyla ve Sahne 2 akışıyla doğrudan bağlantılı ünlü bir filozof/düşünür (Seneca, Marcus Aurelius, Nietzsche, Camus, Schopenhauer, Epiktetos, Jung vb.) alıntısıyla açıl ve Sahne 2 metnine doğal köprü kur.'
-          : hookStyle === 'confrontation'
-            ? 'Sahne 1 GİRİŞ KANCASI: Konunun tam kalbine dokunan, izleyicinin konfor alanını sarsan sert ama empatik bir yüzleşme cümlesiyle açıl ve Sahne 2 metnine doğal köprü kur.'
-            : 'Sahne 1 GİRİŞ KANCASI: Tam olarak bu konuyla bağlantılı, izleyiciyi hemen düşündüren güçlü bir soru ile açıl ve Sahne 2 metnine doğal köprü kur.';
+      const hookInstruction = buildHookStyleInstruction(hookStyle);
 
       const densityInstruction =
         'Görsel yönetim: Sabit tek bir arka plan kullanma. Her sahnenin ortamını (setting), sembolik objesini (prop), ikinci karakter varlığını (companion) ve ışık duygusunu (mood) o sahnenin kendi senaryosu ve video konusuyla birebir bağlantılı seç.';
@@ -980,10 +987,10 @@ async function startServer() {
         ? [
             'KAYNAK SENARYO METNİ (KULLANICININ YAZDIĞI / YÜKLEDİĞİ SENARYO):',
             `"""\n${customScript.slice(0, 12000)}\n"""`,
-            'ÖNEMLİ: Kullanıcının verdiği bu senaryonun özünü, cümle yapısını ve anlamını koruyarak 5 sahneye böl. Eğer metin çok kısaysa anlamı bozmadan 5 sahnelik dış ses akışına uyarla; uzunsa en vurucu 5 sahnelik Reels akışına damıt.',
+            'ÖNEMLİ: Kullanıcının verdiği bu senaryonun özünü, anlamını ve ruhunu koruyarak 5 sahneye böl. Sahne 1\'i ilk 3–6 kelimede parmağı durduran en keskin açılış kancası olacak biçimde parlat; Sahne 2–5 boyunca aynı gerilim ve vuruculuğu koru (uzunsa en vurucu 5 sahnelik Reels akışına damıt).',
           ].join('\n')
         : fileBase64
-          ? `Ekteki dosyadaki (${fileName || 'senaryo dosyası'}) metni/senaryoyu oku. İçeriğin özünü ve mesajını koruyarak tam olarak 5 sahnelik bir Reels/Shorts video kurgusuna böl.`
+          ? `Ekteki dosyadaki (${fileName || 'senaryo dosyası'}) metni/senaryoyu oku. İçeriğin özünü ve mesajını koruyarak tam olarak 5 sahnelik, ilk saniyeden son fısıltıya kadar yüksek etkili bir Reels/Shorts video kurgusuna böl.`
           : `Konu: "${topic}"`;
 
       const freshAngleInstruction = forceNewAngle
@@ -997,34 +1004,35 @@ async function startServer() {
         : '';
 
       const promptText = [
-        'Sen "Zamansız\'ı (@zamansiz.i)" Instagram kanalı tarzında kısa dikey (Reels/Shorts) felsefe, psikoloji ve hayat dersi videoları yazan bir senaristsin.',
+        'Sen "Zamansız\'ı (@zamansiz.i)" Instagram kanalı tarzında yüksek izlenme ve yüksek kaydetme alan kısa dikey (Reels/Shorts) felsefe, psikoloji ve hayat dersi videoları yazan usta bir senaristsin.',
         sourceInstruction,
         topic && (customScript || fileBase64) ? `Başlık / Bağlam Notu: "${topic}"` : '',
         freshAngleInstruction,
         `Kategori: ${category}`,
         `Anlatım Tonu: ${tone}`,
+        DIRECT_HOOK_OPENING_RULES,
         hookInstruction,
+        RETENTION_ESCALATION_RULES,
         densityInstruction,
         languageInstruction,
-        'Bu içerik için tam olarak 5 sahnelik, KISA, KESKİN, kelime kalabalığından arınmış ve kalbe doğrudan dokunan bir video senaryosu üret.',
-        'AYRICA "hookOptions" dizisinde bu KONUYA ve SAHNE 2-5 AKIŞINA %100 BAĞLI 3 farklı Sahne-1 giriş kancası alternatifi üret (style değerleri sırasıyla: "question", "philosopher_quote", "confrontation"). Her biri Sahne 2 dış sesine doğal akmalı; alakasız genel klişe cümleler YAZMA.',
+        'Bu içerik için tam olarak 5 sahnelik, KISA, KESKİN, kelime kalabalığından arınmış ve ilk kelimesinden son kelimesine kadar izleyiciyi ekrana kilitleyen bir video senaryosu üret.',
+        'AYRICA "hookOptions" dizisinde bu KONUYA ve SAHNE 2-5 AKIŞINA %100 BAĞLI 3 farklı Sahne-1 giriş kancası alternatifi üret (style değerleri sırasıyla: "question", "philosopher_quote", "confrontation"):',
+        buildAllHookOptionsInstructions(),
         'ÜSLUP VE SADE RİTİM KURALLARI (ÇOK ÖNEMLİ):',
         TURKISH_LONG_VOWEL_PROMPT_RULE,
-        '- BİREBİR SENKRON & KELİME KALABALIĞINDAN UZAK RİTİM: Her sahnede "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Her sahne 11–15 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle yazma, asla uzun dolambaçlı tek cümle kurma). Her kelime ağırlığını taşısın.',
-        '- SIFIR DOLGU & SIFIR DERS KİTABI DİLİ: "Aslında", "çünkü çoğu zaman", "unutma ki", "bize hep ... gerektiği öğretildi", "... demektir", "bir şeydir", "hayatında" gibi uzatan dolgu girişlerini ve ansiklopedik tanımları YASAKLA. Kavramı dışarıdan anlatma; doğrudan izleyicinin ("sen") içine konuş. Zıtlık, sessizlik ve somut imgeler kullan.',
+        '- BİREBİR SENKRON & KELİME KALABALIĞINDAN UZAK RİTİM: Her sahnede "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Sahne 2–4 için 11–15 KELİME, Sahne 1 ve Sahne 5 için 10–14 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle yazma, asla uzun dolambaçlı tek cümle kurma). Her kelime ağırlığını taşısın.',
+        '- SIFIR DOLGU & SIFIR DERS KİTABI DİLİ: Kavramı dışarıdan anlatma; doğrudan izleyicinin ("sen") içine konuş. Zıtlık, sessizlik, beklenmedik keskinlik ve somut imgeler kullan.',
         '- SAHNE BAŞLIĞI ("title"): Her sahne için konuya özgü, 2–4 kelimelik edebi bir sahne başlığı yaz (ASLA "Giriş Kancası", "Kalp Kıran Fısıltı", "Kapanış" gibi teknik talimat ifadelerini başlık yapma).',
         '- KAYDIRMALI POST (CAROUSEL) KISA & VURUCU KARTLAR: Her sahnede "carouselHeadline" (2–4 kelimelik keskin, akılda kalıcı başlık) ve "carouselSummary" (8–15 kelimelik, tek nefeslik, ekran görüntüsü alıp saklanacak kadar etkileyici 1 kısa cümle veya iki minik cümle) üret. Reels metninin kopyası olmasın, kuru kişisel gelişim sloganı gibi durmasın.',
         '- PAYLAŞIM AÇIKLAMASI & HASHTAGLER ("socialCopy"): Konuyla %100 bağlantılı olarak "reelsCaption" (1 keskin açılış satırı + 1–2 çok kısa, nefes alan edebi satır + 1 kısa soru/kaydet daveti + @zamansiz.i), "carouselCaption" (kaydırmaya ve kaydetmeye davet eden kısa, vurucu ayrı açıklama + 1 kısa soru + @zamansiz.i) ve "hashtags" (TAM OLARAK 5 ADET konuyla doğrudan ilgili, popüler ve viral keşfet odaklı #hashtag — #zamansizi veya #zamansiz.i EKLEME; Türkçe karakterli ve ASCII yazımlardan hangisi daha güçlüyse onu seç, aynı kelimenin iki halini tekrarlama) üret.',
         '- hookOptions içindeki seçili style ("' +
           hookStyle +
-          '") ile Sahne 1 aynı olmalı; kullanıcı başka bir kancaya geçtiğinde Sahne 1 sorunsuzca Sahne 2 ile bağlanabilmeli. Her hookOption 10–14 kelimelik 1–2 keskin cümle olsun; ilk cümle ilk 2 saniyede akışı durdursun.',
+          '") ile Sahne 1 aynı olmalı; kullanıcı başka bir kancaya geçtiğinde Sahne 1 sorunsuzca Sahne 2 ile gerilimli bir bağ kurabilmeli. Her hookOption 10–14 kelimelik 1–2 keskin cümle olsun; ilk 3–6 kelime akışı anında durdursun.',
         '- "setting" alanı her sahnenin konusuna göre değişmeli (5 sahne boyunca çeşitlilik sağla): minimal_paper, tea_room, mountain_path, arch_study, city_dusk, quiet_water, misty_forest.',
         '- "pose" alanı şu değerlerden biri olmalı: standing_holding, sitting_looking, kneeling_mending, desk_creating, walking_contemplating, looking_up_light.',
         '- "prop" alanı sahnenin sembolik objesi olarak şu değerlerden biri olmalı: bowl_whole, bowl_broken, bowl_gold, boulder_hill, lantern_light, sun_leaves, mirror_reflection, book_pages, hourglass, flower_bloom, tea_bowl, candle_flame, phone_glow, bridge_path, compass_needle, lighthouse_beam, balance_scale, key_threshold, paper_boat, mask_truth, mountain_flag, heart_thread.',
         '- "companion" alanı: sahnede iki kişi (sohbet, ilişki, çay seremonisi, empati) varsa true, tek karakter ise false olmalı.',
         '- "mood" alanı sahnenin duygusuna göre: quiet, tense, melancholic veya luminous olmalı.',
-        '- DRAMATİK AKIŞ: Sahne 1 = ilk 2 saniyede durduran keskin kanca; Sahne 2 = gizli bedel ve içsel gerilim; Sahne 3 = maskeyi düşüren çıplak yüzleşme; Sahne 4 = sessiz ama sarsıcı farkındalık.',
-        '- SAHNE 5 (FİNAL VURUŞU — ÇOK ÖNEMLİ): Toplam 10–14 kelime olsun. Sıradan özet veya teselli YAZMA. İlk kısım 6–10 kelimelik sakin ve keskin bir kurulum olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında nefesi kesen, çıplak ve unutulmaz bir darbe gibi bitsin.',
       ]
         .filter(Boolean)
         .join('\n');
@@ -1149,7 +1157,7 @@ async function startServer() {
         .createHash('sha256')
         .update(
           JSON.stringify({
-            v: 10,
+            v: SCRIPT_PROMPT_VERSION,
             topic,
             customScript,
             fileHash: fileBase64
@@ -1322,20 +1330,7 @@ async function startServer() {
             ? 'Dil: title, caption, voiceover, carouselHeadline ve carouselSummary alanlarını doğal, edebi TÜRKÇE yaz; AYRICA captionSecondary alanına caption cümlesinin kısa, edebi İNGİLİZCE çevirisini yaz.'
             : 'Dil: Tüm metinleri doğal, edebi TÜRKÇE yaz. captionSecondary alanını boş string ("") bırak.';
 
-      const roleRule =
-        sceneIndex === 0
-          ? hookStyle === 'philosopher_quote'
-            ? 'SAHNE 1 ROLÜ: Konuyla ve Sahne 2 ile doğrudan bağlantılı, ünlü bir filozof/düşünür alıntısıyla açılan keskin bir giriş kancası yaz.'
-            : hookStyle === 'confrontation'
-              ? 'SAHNE 1 ROLÜ: İlk 2 saniyede akışı durduran, izleyicinin konfor alanını sarsan sert ama empatik bir yüzleşme cümlesi yaz.'
-              : 'SAHNE 1 ROLÜ: İlk 2 saniyede akışı durduran, izleyiciyi hemen düşündüren güçlü bir soru cümlesi yaz.'
-          : sceneIndex === 1
-            ? 'SAHNE 2 ROLÜ: Sahne 1 ile Sahne 3 arasında köprü kuran; gizli bedeli ve içsel gerilimi açan sade ve vurucu bir sahne yaz.'
-            : sceneIndex === 2
-              ? 'SAHNE 3 ROLÜ: Maskeyi düşüren, dürüst ve çıplak yüzleşme anını anlatan keskin bir sahne yaz.'
-              : sceneIndex === 3
-                ? 'SAHNE 4 ROLÜ: Finalden bir önceki sessiz ama sarsıcı farkındalık eşiğini kuran bir sahne yaz.'
-                : 'SAHNE 5 (FİNAL VURUŞU — ÇOK ÖNEMLİ): Toplam 10–14 kelime olsun. Sıradan özet veya teselli YAZMA. İlk kısım 6–10 kelimelik sakin ve keskin bir kurulum olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında nefesi kesen, unutulmaz bir darbe gibi bitsin.';
+      const roleRule = buildSceneRoleRule(sceneIndex, hookStyle);
 
       const contextLines = scenesList
         .map((sc, idx) => {
@@ -1346,7 +1341,7 @@ async function startServer() {
         .join('\n');
 
       const promptText = [
-        'Sen "Zamansız\'ı (@zamansiz.i)" Instagram kanalı tarzında kısa dikey felsefe ve hayat dersi videoları yazan bir senaristsin.',
+        'Sen "Zamansız\'ı (@zamansiz.i)" Instagram kanalı tarzında yüksek izlenme ve yüksek tutuculuk alan kısa dikey felsefe, psikoloji ve hayat dersi videoları yazan usta bir senaristsin.',
         topic ? `Video Konusu: "${topic}"` : '',
         `Kategori: ${category}`,
         `Anlatım Tonu: ${tone}`,
@@ -1355,16 +1350,19 @@ async function startServer() {
         'MEVCUT 5 SAHNELİK AKIŞ:',
         contextLines,
         '',
-        `GÖREV: SADECE Sahne ${sceneIndex + 1} metnini yeniden yaz. Diğer sahnelerin anlam akışına ve tonuna kusursuz bağlan.`,
+        `GÖREV: SADECE Sahne ${sceneIndex + 1} metnini yeniden yaz. Önceki ve sonraki sahnelerle yüksek gerilimli, kesintisiz bir akış kur; bu sahne tek başına okunduğunda bile kanca kadar vurucu olsun.`,
         roleRule,
         previousLine
-          ? `ÖNCEKİ BEĞENİLMEYEN SAHNE METNİ: "${previousLine}" — Bu metindeki aynı cümle yapısını ve benzetmeyi ASLA tekrarlama; çok daha çarpıcı, özgün ve taze bir alternatif yaz.`
+          ? `ÖNCEKİ BEĞENİLMEYEN SAHNE METNİ: "${previousLine}" — Bu metindeki aynı cümle yapısını ve benzetmeyi ASLA tekrarlama; çok daha çarpıcı, çıplak, özgün ve can alıcı bir alternatif yaz.`
           : '',
-        'ÜSLUP KURALLARI:',
+        'ÜSLUP VE TUTUCULUK KURALLARI:',
         TURKISH_LONG_VOWEL_PROMPT_RULE,
         '- "caption" ve "voiceover" BİREBİR AYNI METİN olmak zorundadır.',
-        '- 11–15 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle veya dolambaçlı uzun tek cümle yazma).',
-        '- SIFIR DOLGU: "Aslında", "çünkü çoğu zaman", "unutma ki", "bize hep ... öğretildi", "... demektir" gibi dolgu girişleri YASAK.',
+        sceneIndex === 0 || sceneIndex === 4
+          ? '- 10–14 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle veya dolambaçlı uzun tek cümle yazma).'
+          : '- 11–15 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle veya dolambaçlı uzun tek cümle yazma).',
+        '- SIFIR DOLGU & SIFIR KLİŞE: "Aslında", "çünkü çoğu zaman", "unutma ki", "bize hep ... öğretildi", "hiç düşündün mü", "hayatta bazen", "kendini sev", "güçlü ol", "her şey geçer", "... demektir" gibi dolgu ve kişisel gelişim klişeleri KESİNLİKLE YASAK.',
+        '- SOMUT AYNA: Soyut vaaz verme; izleyicinin ("sen") gizli bir alışkanlığına, çelişkisine veya sessiz acısına doğrudan dokun.',
         '- "title": Konuya ve yeni sahneye özgü 2–4 kelimelik edebi başlık (teknik etiket YAZMA).',
         '- "carouselHeadline": 2–4 kelimelik keskin kart başlığı; "carouselSummary": 8–15 kelimelik, dış sesin kopyası olmayan tek nefeslik vurucu kart cümlesi.',
       ]
@@ -1483,20 +1481,19 @@ async function startServer() {
             : 'Dil: Tüm caption ve voiceover alanlarını doğal, çarpıcı TÜRKÇE yaz. captionSecondary alanını "" bırak.';
 
       const promptText = [
-        'Sen "Zamansız\'ı (@zamansiz.i)" kanalı tarzında dikey (Reels/Shorts) felsefe ve psikoloji videoları için giriş kancası (Hook) uzmanısın.',
+        'Sen "Zamansız\'ı (@zamansiz.i)" kanalı tarzında yüksek izlenmeli dikey (Reels/Shorts) felsefe ve psikoloji videoları için 0.0 saniye soğuk açılış kancası (Direct Hook) uzmanısın.',
         `Video Konusu: "${topic || 'Kişisel Farkındalık'}"`,
         `Anlatım Tonu: ${tone}`,
         'Mevcut Senaryo Sahneleri:',
         scriptDigest,
         languageInstruction,
-        'Görev: Yukarıdaki konu ve özellikle Sahne 2-5 akışıyla doğrudan bağlantılı 3 adet Sahne-1 giriş kancası (hook) üret:',
-        '1. style: "question" -> İzleyiciyi konunun içine çeken, Sahne 2 dış sesine doğal bağlanan merak uyandırıcı soru.',
-        '2. style: "philosopher_quote" -> Bu konuyla birebir örtüşen gerçek bir filozof/düşünür alıntısı (Seneca, Camus, Schopenhauer, Marcus Aurelius, Jung, Nietzsche, Epiktetos, Rumi vb.) ve Sahne 2 ile uyumlu kısa yorum.',
-        '3. style: "confrontation" -> Konunun tam kalbine dokunan, Sahne 2 ile bütünleşen sarsıcı ama gerçekçi yüzleşme cümlesi.',
+        DIRECT_HOOK_OPENING_RULES,
+        'Görev: Yukarıdaki konu ve özellikle Sahne 2-5 akışıyla doğrudan bağlantılı, parmağı ilk saniyede ekranda donduran 3 adet Sahne-1 giriş kancası (hook) üret:',
+        buildAllHookOptionsInstructions(),
         'Kurallar:',
-        '- Her hookOption doğrudan Sahne 2 metnine akmalı; konuyla ilgisiz genel klişeler veya "aslında / bize hep" gibi dolgu girişler yazma.',
+        '- Her hookOption doğrudan Sahne 2 metnine yüksek gerilimle akmalı; konuyla ilgisiz genel klişeler veya "aslında / bize hep / hiç düşündün mü / hayatta bazen" gibi yavaş dolgu girişleri KESİNLİKLE YASAK.',
         TURKISH_LONG_VOWEL_PROMPT_RULE,
-        '- ÇOK ÖNEMLİ: "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Uzunluk 10–14 kelime (1–2 kısa, keskin cümle) olsun; ilk cümle ilk 2 saniyede akışı durdursun, gereksiz tek kelime bile içermesin.',
+        '- ÇOK ÖNEMLİ: "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Uzunluk 10–14 kelime (1–2 kısa, keskin cümle) olsun; ilk 3–6 kelime akışı anında durdursun, gereksiz tek kelime bile içermesin.',
       ].join('\n');
 
       const schemaConfig = {

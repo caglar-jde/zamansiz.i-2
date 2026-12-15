@@ -201,25 +201,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: "Diyojen'in Feneri: Gündüz Gözüyle İnsan Aramak",
       shortLabel: 'Diyojen',
-      trendReason: 'Yapaylık çağında samimiyet arayışını bir filozofun meydan okumasıyla anlatıyor.',
+      trendReason: 'Yapaylık çağında gerçek insanı aramak.',
       trendTag: 'Derin Etki',
     },
     {
       topic: "Platon'un Mağarası: Ekrandaki Gölgeleri Gerçek Sanmak",
       shortLabel: 'Mağara Alegorisi',
-      trendReason: 'Sosyal medya akışını 2400 yıllık bir alegoriyle açıklaması izleyiciyi durduruyor.',
+      trendReason: 'Ekrandaki gölgeleri gerçek sanma yanılgısı.',
       trendTag: 'Viral Kanca',
     },
     {
       topic: 'Sokrates Neden Hiçbir Şey Bilmediğini Söyledi?',
       shortLabel: 'Sokrates',
-      trendReason: 'Herkesin her şeyi bildiği bir çağda bilmediğini kabul etmenin gücünü anlatıyor.',
+      trendReason: 'Bilmediğini kabul etmenin sessiz gücü.',
       trendTag: 'Merak Kancası',
     },
     {
       topic: "Schopenhauer'ın Kirpi İkilemi: Yakınlaştıkça Neden Acıtıyoruz?",
       shortLabel: 'Kirpi İkilemi',
-      trendReason: 'Yakınlık ile mesafe arasındaki gerilimi tek bir benzetmeyle anlattığı için çok kaydediliyor.',
+      trendReason: 'Yakınlık ve mesafe arasındaki ince acı.',
       trendTag: 'Yüksek Kaydetme',
     },
   ],
@@ -227,25 +227,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'Seneca: Ömür Kısa Değil, Biz Harcıyoruz',
       shortLabel: 'Zaman Yanılgısı',
-      trendReason: 'Stoacı zaman farkındalığı izleyiciyi durdurup düşündürdüğü için sürekli paylaşılıyor.',
+      trendReason: 'Zamanın değil, dikkatin nasıl eridiği.',
       trendTag: 'Stoacı Hit',
     },
     {
       topic: "Marcus Aurelius'un Sabah Sırrı: Kontrol Edemediğini Bırakmak",
       shortLabel: 'Kontrol İkilemi',
-      trendReason: 'Belirsizlik kaygısı yaşayanlara bir imparatorun günlüğünden sakin bir cevap veriyor.',
+      trendReason: 'Kontrol edemediğini bırakıp sakin kalmak.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Epiktetos: Bir Köleden Öğrenilen Özgürlük',
       shortLabel: 'Epiktetos',
-      trendReason: 'Özgürlüğü dış koşullarda değil zihinde arayan çarpıcı bir hayat hikâyesi.',
+      trendReason: 'Özgürlüğü dışarıda değil zihinde kurmak.',
       trendTag: 'Derin Etki',
     },
     {
       topic: 'Memento Mori: Öleceğini Hatırlamak Hayatı Neden Güzelleştirir?',
       shortLabel: 'Memento Mori',
-      trendReason: 'Ölüm farkındalığını korku yerine bir uyanış olarak anlatan içerikler yoğun yorum alıyor.',
+      trendReason: 'Ölüm farkındalığının bugünü nasıl anlamlı kıldığı.',
       trendTag: 'Gündem',
     },
   ],
@@ -253,25 +253,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: "Sisifos'u Mutlu Düşünmek: Camus ve Anlamsızlıkla Barışmak",
       shortLabel: 'Absürt',
-      trendReason: 'Her gün aynı taşı iten modern çalışana Camus\'nün beklenmedik cevabı çok paylaşılıyor.',
+      trendReason: 'Her gün aynı yükü taşırken anlam bulmak.',
       trendTag: 'Derin Etki',
     },
     {
       topic: 'Nietzsche: Seni Öldürmeyen Şey Aslında Ne Yapıyor?',
       shortLabel: 'Nietzsche',
-      trendReason: 'Klişeleşmiş bir sözün gerçek anlamını açması merak uyandırıyor.',
+      trendReason: 'Ünlü sözün yanlış bilinen gerçek yüzü.',
       trendTag: 'Viral Kanca',
     },
     {
       topic: 'Kierkegaard: Seçim Yapamamanın Baş Dönmesi',
       shortLabel: 'Seçim Kaygısı',
-      trendReason: 'Sonsuz seçenek karşısında donup kalan kuşağın en çok kaydettiği varoluş temalarından.',
+      trendReason: 'Çok seçenek karşısında donup kalma hâli.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Hiçbir Şey Hissetmediğin O Pazar Akşamları',
       shortLabel: 'Boşluk Hissi',
-      trendReason: 'Adı konmamış bir boşluk duygusunu tarif ettiği için "tam beni anlatıyor" yorumları alıyor.',
+      trendReason: 'Adı konmayan içsel boşluk duygusu.',
       trendTag: 'Gündem',
     },
   ],
@@ -279,25 +279,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'Sessizce Tükenen Güçlü İnsanların Yükü',
       shortLabel: 'Sessiz Tükeniş',
-      trendReason: 'Herkese yetişip kimseye yük olmayanların iç dünyasını anlattığı için en çok kaydedilenlerden.',
+      trendReason: 'Herkese yetişip kimseye yük olmayanların yorgunluğu.',
       trendTag: 'En Popüler',
     },
     {
       topic: 'Carl Jung: Reddettiğin Her Şey Gölgen Olur',
       shortLabel: 'Gölge Benlik',
-      trendReason: 'Jung psikolojisi ve gölge benlik videoları yüksek yorum ve paylaşım alıyor.',
+      trendReason: 'Bastırdığın duyguların seni nasıl yönettiği.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Hiçbir Şeyden Zevk Alamamanın Dopaminle İlgisi',
       shortLabel: 'Dopamin',
-      trendReason: 'Sürekli uyarana maruz kalan zihnin neden tatmin olamadığını sade bir dille açıklıyor.',
+      trendReason: 'Sürekli uyaranın zevk alma eşiğini bozması.',
       trendTag: 'Gündem',
     },
     {
       topic: 'Aşırı Düşünmek: Zihnin Seni Koruma Biçimi Mi?',
       shortLabel: 'Aşırı Düşünme',
-      trendReason: 'Aşırı düşünmeyi suçlamak yerine anlamaya çalışan bakış açısı yoğun ilgi görüyor.',
+      trendReason: 'Zihnin neden sürekli senaryo ürettiği.',
       trendTag: 'Viral Kanca',
     },
   ],
@@ -305,25 +305,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'Milgram Deneyi: Sıradan İnsanlar Emirle Ne Kadar İleri Gider?',
       shortLabel: 'Milgram',
-      trendReason: 'İtaatin karanlık yüzünü gösteren deney her yeni kuşakta yeniden şaşkınlık yaratıyor.',
+      trendReason: 'Otorite karşısında sıradan insanın itaati.',
       trendTag: 'Derin Etki',
     },
     {
       topic: 'Asch Deneyi: Kalabalık Yanılıyorsa Sen de Yanılır Mısın?',
       shortLabel: 'Uyum Baskısı',
-      trendReason: 'Sosyal medyadaki sürü davranışını 1950\'lerden bir deneyle açıklaması çok paylaşılıyor.',
+      trendReason: 'Kalabalığa uymak için gerçekten vazgeçmek.',
       trendTag: 'Viral Kanca',
     },
     {
       topic: 'Marshmallow Testi: Beklemeyi Bilen Çocuklara Ne Oldu?',
       shortLabel: 'Marshmallow',
-      trendReason: 'Anında haz çağında sabrın değerini merak uyandıran bir deneyle anlatıyor.',
+      trendReason: 'Anlık hazzı ertelemenin hayata etkisi.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Universe 25: Her Şeye Sahip Olan Fareler Neden Çöktü?',
       shortLabel: 'Fare Cenneti',
-      trendReason: 'Bolluk içinde anlamını yitiren bir toplumun hikâyesi modern insana ayna tutuyor.',
+      trendReason: 'Bolluk içinde anlamını kaybeden bir düzen.',
       trendTag: 'Gündem',
     },
   ],
@@ -331,25 +331,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'Doğru İnsanı Beklerken Yanlış Bağlarda Kaybolmak',
       shortLabel: 'Bağlanma Tuzağı',
-      trendReason: 'Modern ilişkilerdeki belirsizlik ve yarım kalmışlık hissi yüksek paylaşım getiriyor.',
+      trendReason: 'Yarım kalmış bağlarda vakit kaybetmek.',
       trendTag: 'Viral İlişkiler',
     },
     {
       topic: 'Seni Yoran İlişkiyi Neden Hâlâ Bırakamıyorsun?',
       shortLabel: 'Bırakamamak',
-      trendReason: 'Bitmesi gereken ama bitmeyen ilişkileri anlatan içerikler çok etiketleniyor.',
+      trendReason: 'Sevgiyle alışkanlığı birbirine karıştırmak.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Sınır Koyduğunda Yanında Kim Kalıyor?',
       shortLabel: 'Sınır Koymak',
-      trendReason: 'Sınır koymanın ilişkileri nasıl ayıkladığını anlatan sorular yoğun yorum alıyor.',
+      trendReason: 'Hayır dediğinde değişen yakın ilişkiler.',
       trendTag: 'Merak Kancası',
     },
     {
       topic: 'Sessiz Kopuş: Kavga Etmeden Biten İlişkiler',
       shortLabel: 'Sessiz Kopuş',
-      trendReason: 'Gürültüsüz biten ilişkilerin adını koyduğu için "biz de böyleydik" yorumları getiriyor.',
+      trendReason: 'Gürültüsüz, yavaşça sönen bağlar.',
       trendTag: 'Gündem',
     },
   ],
@@ -357,25 +357,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'Kalabalığın İçinde Kendine Yabancılaşmak',
       shortLabel: 'Kalabalıkta Yalnız',
-      trendReason: 'Hiç yalnız olmayıp yine de yalnız hissetmenin çelişkisini anlatıyor.',
+      trendReason: 'İnsanların arasında derin yalnızlık hissetmek.',
       trendTag: 'Derin Etki',
     },
     {
       topic: 'Kimseye Anlatamadığın O Ağır Sessizlik',
       shortLabel: 'Ağır Sessizlik',
-      trendReason: 'Paylaşılamayan duyguları anlatan içerikler yüksek kaydetme alıyor.',
+      trendReason: 'İçine atılan ve paylaşılamayan duygular.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Yalnız Kalmak ile Yalnızlık Arasındaki İnce Çizgi',
       shortLabel: 'İnce Çizgi',
-      trendReason: 'Kendi kendine yetebilmeyi yalnızlıktan ayıran bakış açısı çok paylaşılıyor.',
+      trendReason: 'Kendiyle kalabilmekle yalnızlık arasındaki fark.',
       trendTag: 'Gündem',
     },
     {
       topic: 'Mesajlara Cevap Vermeye Gücü Kalmayanlar',
       shortLabel: 'Sosyal Yorgunluk',
-      trendReason: 'Sosyal yorgunluğu suçluluk duymadan anlatması izleyicide güçlü bir tanınma hissi yaratıyor.',
+      trendReason: 'Sürekli ulaşılabilir olmanın yarattığı yorgunluk.',
       trendTag: 'Viral Kanca',
     },
   ],
@@ -383,25 +383,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'Hiç Şikâyet Etmeyen Annenin Görünmeyen Yorgunluğu',
       shortLabel: 'Annenin Yükü',
-      trendReason: 'Sessiz fedakârlığı görünür kılan aile hikâyeleri en çok paylaşılan içerikler arasında.',
+      trendReason: 'Sessizce taşınan görünmez fedakârlıklar.',
       trendTag: 'Derin Etki',
     },
     {
       topic: 'Babanla Hiç Kuramadığın O Cümle',
       shortLabel: 'Söylenemeyen',
-      trendReason: 'Baba ile söylenemeyenleri anlatan içerikler yoğun duygusal yorum alıyor.',
+      trendReason: 'Baba ile arada kalan sessiz mesafe.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Çocukken Öğrendiğin Sessizlik Bugün Seni Nasıl Yönetiyor?',
       shortLabel: 'Çocukluk İzi',
-      trendReason: 'Yetişkin davranışlarının çocuklukla bağını kurması merak ve tanınma uyandırıyor.',
+      trendReason: 'Çocukluk alışkanlıklarının bugünkü izleri.',
       trendTag: 'Merak Kancası',
     },
     {
       topic: 'Ailede Herkesin Güçlü Olanı Olmak',
       shortLabel: 'Güçlü Olan',
-      trendReason: 'Ailenin yükünü taşıyan kişinin yorgunluğunu anlattığı için çok etiketleniyor.',
+      trendReason: 'Hep ayakta durmak zorunda hissetmenin ağırlığı.',
       trendTag: 'Gündem',
     },
   ],
@@ -409,25 +409,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'İnsanları Memnun Etme Hastalığından Çıkış',
       shortLabel: 'Hayır Diyebilmek',
-      trendReason: 'İyi görünmek uğruna kendinden vazgeçmeyi anlatan içerikler kaydetme rekoru kırıyor.',
+      trendReason: 'İyi görünmek uğruna kendinden vazgeçmek.',
       trendTag: 'Çok Kaydedilen',
     },
     {
       topic: 'Gürültülü Dünyada Kendini Duyabilme Sanatı',
       shortLabel: 'İçsel Sessizlik',
-      trendReason: 'Dijital kalabalık çağında yavaşlama ve içe dönüş temaları çok aranıyor.',
+      trendReason: 'Gürültüden uzaklaşıp kendi sesini duymak.',
       trendTag: 'Gündem',
     },
     {
       topic: 'Sürekli Bir Şeylere Geç Kalmış Gibi Hissetmek',
       shortLabel: 'Geç Kalmışlık',
-      trendReason: 'Başarı baskısı hisseden genç kuşakta en çok kaydedilen hislerden birini anlatıyor.',
+      trendReason: 'Herkesle yarışırken bugünü kaçırmak.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Küçük Bir Alışkanlığın Hayatını Sessizce Değiştirmesi',
       shortLabel: 'Küçük Adımlar',
-      trendReason: 'Büyük değişim yerine küçük adımları anlatan içerikler umut verdiği için paylaşılıyor.',
+      trendReason: 'Büyük sözler yerine küçük günlük adımlar.',
       trendTag: 'Viral Kanca',
     },
   ],
@@ -435,25 +435,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'Ikigai: Sabah Seni Yataktan Kaldıran Şey',
       shortLabel: 'Ikigai',
-      trendReason: 'Anlam ve tükenmişlik arasında sıkışan kuşağın en çok kaydettiği Japon yaşam felsefesi.',
+      trendReason: 'Sabah uyanmak için sade bir sebep bulmak.',
       trendTag: 'Japon Bilgeliği',
     },
     {
       topic: 'Nanakorobi Yaoki: Yedi Kez Düş, Sekiz Kez Kalk',
       shortLabel: 'Nanakorobi Yaoki',
-      trendReason: 'Başarısızlıktan sonra yeniden kalkmayı anlatan bu atasözü motivasyon içeriklerinde çok paylaşılıyor.',
+      trendReason: 'Düştükten sonra yeniden ayağa kalkma disiplini.',
       trendTag: 'Japon Atasözü',
     },
     {
       topic: 'Wabi-Sabi: Kusurlu Olanın Sessiz Güzelliği',
       shortLabel: 'Wabi-Sabi',
-      trendReason: 'Mükemmeliyetçilik yorgunluğuna karşı kusuru kabul etmeyi öğreten kavram yüksek kaydetme alıyor.',
+      trendReason: 'Mükemmeliyetçiliği bırakıp kusuru kabul etmek.',
       trendTag: 'Japon Bilgeliği',
     },
     {
       topic: 'Ichigo Ichie: Bu An Bir Daha Asla Gelmeyecek',
       shortLabel: 'Ichigo Ichie',
-      trendReason: 'Ekran başında kaçırılan anlara dair farkındalık yaratan bu kavram duygusal yorumlar topluyor.',
+      trendReason: 'Tekrarlanmayacak tek bir anın kıymeti.',
       trendTag: 'Derin Etki',
     },
   ],
@@ -461,25 +461,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: "Zen'de Dolu Fincan: Öğrenmek İçin Önce Boşalmak",
       shortLabel: 'Dolu Fincan',
-      trendReason: 'Her şeyi bildiğini sanan zihne kısa bir Zen hikâyesiyle ayna tutuyor.',
+      trendReason: 'Her şeyi bildiğini sanan zihni boşaltmak.',
       trendTag: 'Derin Etki',
     },
     {
       topic: 'Tao: Su Gibi Olmak, Zorlamadan Akmak',
       shortLabel: 'Su Gibi',
-      trendReason: 'Sürekli zorlayan modern insana Tao\'nun yumuşaklık öğretisi rahatlatıcı geliyor.',
+      trendReason: 'Hayatı zorlamak yerine akışla ilerlemek.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: "Buda'nın İkinci Ok Benzetmesi: Acıya Eklediğimiz Acı",
       shortLabel: 'İkinci Ok',
-      trendReason: 'Acıyı büyüten iç sesimizi tek bir benzetmeyle anlattığı için çok paylaşılıyor.',
+      trendReason: 'Acıyı kendi düşüncelerimizle büyütmek.',
       trendTag: 'Viral Kanca',
     },
     {
       topic: 'Mevlana ve Şems: Bir Karşılaşmanın Bir Hayatı Değiştirmesi',
       shortLabel: 'Mevlana ve Şems',
-      trendReason: 'Hayatı değiştiren karşılaşmalar temasıyla en çok kaydedilen Doğu hikâyelerinden.',
+      trendReason: 'İnsanı kökten dönüştüren nadir karşılaşmalar.',
       trendTag: 'Gündem',
     },
   ],
@@ -487,25 +487,25 @@ const CURATED_STORIES_TR: Record<ContentMainTopicId, CuratedSeed[]> = {
     {
       topic: 'Viktor Frankl: Toplama Kampında Anlam Bulan Adam',
       shortLabel: 'Viktor Frankl',
-      trendReason: 'En karanlık koşulda bile anlam bulunabileceğini gösteren gerçek bir hayat.',
+      trendReason: 'En karanlık anda bile anlamı koruyabilmek.',
       trendTag: 'Derin Etki',
     },
     {
       topic: "Diyojen ve İskender: 'Gölge Etme, Başka İhsan İstemem'",
       shortLabel: 'Diyojen ve İskender',
-      trendReason: 'Gücün karşısında hiçbir şeye ihtiyaç duymamanın özgürlüğünü anlatan meşhur karşılaşma.',
+      trendReason: 'Hiçbir şeye muhtaç olmamanın gerçek özgürlüğü.',
       trendTag: 'Yüksek Kaydetme',
     },
     {
       topic: 'Van Gogh: Hayattayken Anlaşılmayan Bir Dahi',
       shortLabel: 'Van Gogh',
-      trendReason: 'Takdir görmeden üretmeye devam etmenin hikâyesi yaratıcı insanlarda güçlü yankı buluyor.',
+      trendReason: 'Takdir görmeden üretmeye devam etme gücü.',
       trendTag: 'Viral Kanca',
     },
     {
       topic: "Hachiko: Yıllarca İstasyonda Bekleyen Sadakat",
       shortLabel: 'Hachiko',
-      trendReason: 'Sadakatin en saf hâlini anlatan gerçek hikâye her paylaşıldığında yeniden duygulandırıyor.',
+      trendReason: 'Karşılıksız sadakatin gerçek hikâyesi.',
       trendTag: 'Gündem',
     },
   ],
@@ -516,7 +516,7 @@ const CURATED_STORIES_EN: Partial<Record<ContentMainTopicId, CuratedSeed[]>> = {
     {
       topic: "Plato's Cave: Mistaking the Shadows on Your Screen for Reality",
       shortLabel: "Plato's Cave",
-      trendReason: 'Explains the social media feed with a 2,400-year-old allegory.',
+      trendReason: 'Mistaking screen shadows for real life.',
       trendTag: 'Viral Hook',
     },
   ],
@@ -524,7 +524,7 @@ const CURATED_STORIES_EN: Partial<Record<ContentMainTopicId, CuratedSeed[]>> = {
     {
       topic: 'Seneca: Life Is Long If You Know How to Use It',
       shortLabel: 'Spent Time',
-      trendReason: 'Timeless Stoic clarity on wasted attention performs consistently well.',
+      trendReason: 'How wasted attention quietly drains life.',
       trendTag: 'Stoic Classic',
     },
   ],
@@ -532,13 +532,13 @@ const CURATED_STORIES_EN: Partial<Record<ContentMainTopicId, CuratedSeed[]>> = {
     {
       topic: 'The Quiet Exhaustion of Always Being the Strong One',
       shortLabel: 'Quiet Burnout',
-      trendReason: 'Resonates deeply with high-functioning people who hide overwhelm.',
+      trendReason: 'The hidden fatigue of never asking for help.',
       trendTag: 'Most Saved',
     },
     {
       topic: 'Carl Jung: What You Resist Becomes Your Shadow',
       shortLabel: 'Shadow Self',
-      trendReason: 'Jungian shadow work triggers strong self-reflection comments.',
+      trendReason: 'How hidden feelings quietly run your choices.',
       trendTag: 'Deep Impact',
     },
   ],
@@ -546,7 +546,7 @@ const CURATED_STORIES_EN: Partial<Record<ContentMainTopicId, CuratedSeed[]>> = {
     {
       topic: 'Confusing Emotional Intensity With Real Love',
       shortLabel: 'Attachment Traps',
-      trendReason: 'Modern attachment dynamics are top trending relationship topics.',
+      trendReason: 'Mistaking drama and anxiety for real love.',
       trendTag: 'Viral Hook',
     },
   ],
@@ -554,7 +554,7 @@ const CURATED_STORIES_EN: Partial<Record<ContentMainTopicId, CuratedSeed[]>> = {
     {
       topic: 'Breaking the Habit of Over-Explaining Yourself',
       shortLabel: 'Quiet Boundaries',
-      trendReason: 'Short reminders about self-respect earn strong bookmark rates.',
+      trendReason: 'Stopping the urge to justify every boundary.',
       trendTag: 'Top Saves',
     },
   ],
@@ -562,13 +562,13 @@ const CURATED_STORIES_EN: Partial<Record<ContentMainTopicId, CuratedSeed[]>> = {
     {
       topic: 'Ikigai: The Reason You Get Out of Bed',
       shortLabel: 'Ikigai',
-      trendReason: 'A Japanese philosophy of purpose for a burnt-out generation.',
+      trendReason: 'Finding a simple reason to wake up.',
       trendTag: 'Japanese Wisdom',
     },
     {
       topic: 'Wabi-Sabi: The Quiet Beauty of Imperfection',
       shortLabel: 'Wabi-Sabi',
-      trendReason: 'An antidote to perfectionism fatigue that earns high saves.',
+      trendReason: 'Letting go of perfection to see beauty.',
       trendTag: 'Japanese Wisdom',
     },
   ],
@@ -576,6 +576,44 @@ const CURATED_STORIES_EN: Partial<Record<ContentMainTopicId, CuratedSeed[]>> = {
 
 export function normalizeStoryKey(topic: string): string {
   return topic.trim().toLocaleLowerCase('tr-TR');
+}
+
+/**
+ * Keeps topic card summaries short, plain, and readable at a glance (single concise line).
+ */
+export function formatConciseTrendSummary(raw: string, maxChars = 64): string {
+  const collapsed = String(raw ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!collapsed) return '';
+
+  // Keep only the first sentence when AI returns multi-sentence blurbs
+  const firstSentenceMatch = collapsed.match(/^(.+?[.!?])(?:\s+|$)/);
+  let candidate = firstSentenceMatch ? firstSentenceMatch[1].trim() : collapsed;
+
+  if (candidate.length <= maxChars) {
+    return candidate;
+  }
+
+  // Prefer trimming at an earlier clause boundary (comma, semicolon, colon, dash)
+  const slice = candidate.slice(0, maxChars - 1);
+  const clauseBreak = Math.max(
+    slice.lastIndexOf(';'),
+    slice.lastIndexOf('—'),
+    slice.lastIndexOf(' - '),
+    slice.lastIndexOf(','),
+  );
+  if (clauseBreak >= Math.floor(maxChars * 0.45)) {
+    candidate = slice.slice(0, clauseBreak).trim().replace(/[,;:\-—]+$/, '');
+    return `${candidate}…`;
+  }
+
+  // Otherwise trim cleanly at the last full word
+  const lastSpace = slice.lastIndexOf(' ');
+  const trimmed = (lastSpace >= 20 ? slice.slice(0, lastSpace) : slice)
+    .trim()
+    .replace(/[,;:\-—]+$/, '');
+  return `${trimmed}…`;
 }
 
 /** Ready-made "Popüler" picks: [main topic, index into that topic's Turkish seeds]. */

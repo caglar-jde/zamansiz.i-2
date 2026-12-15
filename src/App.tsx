@@ -59,6 +59,7 @@ import {getStaleVoiceSceneIds} from './utils/pronunciationNormalizer';
 import {
   DEFAULT_MAIN_TOPIC,
   MAIN_TOPICS,
+  formatConciseTrendSummary,
   getCuratedStoryTopics,
   getMainTopic,
   isMainTopicId,
@@ -7920,43 +7921,56 @@ export default function App() {
                                           activeMainTopic.mixed && story.mainTopic
                                             ? getMainTopic(story.mainTopic)
                                             : null;
+                                        const conciseSummary = formatConciseTrendSummary(
+                                          story.trendReason,
+                                          64,
+                                        );
                                         return (
                                           <button
                                             key={story.id}
                                             type="button"
                                             onClick={() => selectStory(story)}
                                             aria-pressed={isSelected}
-                                            className={`flex flex-col rounded-lg border p-2.5 text-left transition-colors cursor-pointer ${
+                                            className={`flex flex-col justify-between gap-1.5 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                                               isSelected
                                                 ? 'border-amber-700 bg-amber-50/70 text-stone-950'
                                                 : 'border-stone-200 bg-white text-stone-800 hover:border-amber-700/70'
                                             }`}
                                           >
-                                            {storyMainTopic && (
-                                              <span className="mb-1 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-stone-500">
-                                                <span
-                                                  className="h-1.5 w-1.5 rounded-full shrink-0"
-                                                  style={{
-                                                    backgroundColor:
-                                                      THEME_PALETTES[storyMainTopic.theme].accentHex,
-                                                  }}
-                                                />
-                                                {languageMode === 'en'
-                                                  ? storyMainTopic.labelEn
-                                                  : storyMainTopic.labelTr}
-                                              </span>
-                                            )}
-                                            <div className="flex items-start justify-between gap-2">
-                                              <p className="text-xs font-semibold leading-snug text-stone-900">
-                                                {story.topic}
-                                              </p>
+                                            <div className="flex items-center justify-between gap-2">
+                                              {storyMainTopic ? (
+                                                <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-stone-500">
+                                                  <span
+                                                    className="h-1.5 w-1.5 rounded-full shrink-0"
+                                                    style={{
+                                                      backgroundColor:
+                                                        THEME_PALETTES[storyMainTopic.theme].accentHex,
+                                                    }}
+                                                  />
+                                                  {languageMode === 'en'
+                                                    ? storyMainTopic.labelEn
+                                                    : storyMainTopic.labelTr}
+                                                </span>
+                                              ) : (
+                                                <span className="text-[10px] font-medium text-stone-400">
+                                                  {story.shortLabel}
+                                                </span>
+                                              )}
                                               <span className="text-[10px] font-mono font-medium text-amber-800 shrink-0 whitespace-nowrap">
                                                 {story.trendTag}
                                               </span>
                                             </div>
-                                            <p className="mt-1 text-[11px] leading-snug text-stone-500 line-clamp-2">
-                                              {story.trendReason}
+                                            <p className="text-[13px] font-semibold leading-snug text-stone-900">
+                                              {story.topic}
                                             </p>
+                                            {conciseSummary && (
+                                              <p
+                                                title={story.trendReason}
+                                                className="text-[11px] leading-snug text-stone-500 line-clamp-1"
+                                              >
+                                                {conciseSummary}
+                                              </p>
+                                            )}
                                           </button>
                                         );
                                       })}

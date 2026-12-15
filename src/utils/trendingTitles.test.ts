@@ -4,6 +4,7 @@ import {
   CONTENT_MAIN_TOPICS,
   DEFAULT_MAIN_TOPIC,
   MAIN_TOPICS,
+  formatConciseTrendSummary,
   getCuratedStoryTopics,
   getMainTopic,
   isContentMainTopicId,
@@ -66,6 +67,7 @@ test('curated Turkish stories exist for every main topic, carry only that main t
       assert.equal(s.mainTopic, m.id);
       assert.equal(s.category, m.theme);
       assert.ok(s.topic.length <= 70, `${s.topic} length`);
+      assert.ok(s.trendReason.length <= 64, `${s.trendReason} summary length`);
     }
   }
 });
@@ -96,4 +98,21 @@ test('English mode returns English seeds or nothing, never Turkish ones', () => 
   assert.ok(en.length > 0);
   assert.ok(en.every((s) => /^[\x20-\x7E]+$/.test(s.topic)));
   assert.deepEqual(getCuratedStoryTopics({mainTopic: 'tarih', languageMode: 'en'}), []);
+});
+
+test('formatConciseTrendSummary condenses verbose AI descriptions to one crisp line', () => {
+  const short = formatConciseTrendSummary('Zihnin neden sürekli senaryo ürettiği.');
+  assert.equal(short, 'Zihnin neden sürekli senaryo ürettiği.');
+
+  const multiSentence = formatConciseTrendSummary(
+    'Zihinsel yorgunluğun görünmeyen sebebi. Bu yüzden sosyal medyada çok kaydediliyor ve paylaşılıyor.',
+  );
+  assert.equal(multiSentence, 'Zihinsel yorgunluğun görünmeyen sebebi.');
+
+  const veryLong = formatConciseTrendSummary(
+    'Zihinsel yorgunluk yaşayan modern bireylerin sosyal medyada sıkça aradığı ve yüksek kaydetme alan bir aşırı düşünme hikâyesi',
+    60,
+  );
+  assert.ok(veryLong.length <= 60);
+  assert.ok(veryLong.endsWith('…'));
 });
