@@ -23,6 +23,7 @@ import {
   type DriveArchiveRecordPayload,
 } from '../utils/googleDriveUtils';
 import {
+  deduplicateArchiveEntries,
   sanitizeSnapshotForCloud,
   slugifyArchiveFilename,
   type ArchivedTopicEntry,
@@ -875,7 +876,8 @@ export async function saveArchiveEntryToDrive(
     projectFolderName = createdOrExisting.folderName;
   }
 
-  const existingRootChildren = reuseExistingProjectFolder
+  const shouldOverwriteExistingFiles = !isFreshCreate;
+  const existingRootChildren = shouldOverwriteExistingFiles
     ? await listDriveFolderChildren(accessToken, projectFolderId).catch(() => [])
     : [];
 
@@ -898,7 +900,7 @@ export async function saveArchiveEntryToDrive(
     const isWebm = params.videoBlob.type.toLowerCase().includes('webm');
     const ext = isWebm ? 'webm' : 'mp4';
     const mimeType = isWebm ? 'video/webm' : 'video/mp4';
-    const existingVideoId = reuseExistingProjectFolder
+    const existingVideoId = shouldOverwriteExistingFiles
       ? findMatchingDriveFileForUpdate(existingRootChildren, {
           preferredFileId: params.entry.driveVideoFileId,
           suffix: `.${ext}`,
@@ -934,7 +936,7 @@ export async function saveArchiveEntryToDrive(
         ZAMANSIZ_DRIVE_SCENES_SUBFOLDER,
         projectFolderId,
       );
-      const existingSceneFiles = reuseExistingProjectFolder
+      const existingSceneFiles = shouldOverwriteExistingFiles
         ? await listDriveFolderChildren(accessToken, scenesSubfolderId).catch(
             () => [],
           )
@@ -949,7 +951,7 @@ export async function saveArchiveEntryToDrive(
         );
         const slot = String(i + 1).padStart(2, '0');
         const filename = `${slot}-${sceneSlug}.png`;
-        const existingSceneId = reuseExistingProjectFolder
+        const existingSceneId = shouldOverwriteExistingFiles
           ? findMatchingDriveFileForUpdate(existingSceneFiles, {
               exactName: filename,
               slotRegex: new RegExp(`^${slot}-.*\\.png$`, 'i'),
@@ -975,12 +977,12 @@ export async function saveArchiveEntryToDrive(
       ZAMANSIZ_DRIVE_CAROUSEL_SUBFOLDER,
       projectFolderId,
     );
-    const existingCarouselFiles = reuseExistingProjectFolder
+    const existingCarouselFiles = shouldOverwriteExistingFiles
       ? await listDriveFolderChildren(accessToken, carouselSubfolderId).catch(
           () => [],
         )
       : [];
-    const existingZipId = reuseExistingProjectFolder
+    const existingZipId = shouldOverwriteExistingFiles
       ? findMatchingDriveFileForUpdate(existingCarouselFiles, {
           preferredFileId: params.entry.driveCarouselZipFileId,
           suffix: '.zip',
@@ -1026,7 +1028,7 @@ export async function saveArchiveEntryToDrive(
   const jsonBlob = new Blob([JSON.stringify(payload)], {
     type: 'application/json',
   });
-  const existingSnapshotId = reuseExistingProjectFolder
+  const existingSnapshotId = shouldOverwriteExistingFiles
     ? findMatchingDriveFileForUpdate(existingRootChildren, {
         preferredFileId: params.entry.driveSnapshotFileId,
         suffix: ZAMANSIZ_ARCHIVE_JSON_SUFFIX,
@@ -1158,7 +1160,7 @@ export async function listDriveArchiveEntries(
     }
   }
 
-  return {archiveFolderId: rootId, entries};
+  return {archiveFolderId: rootId, entries: deduplicateArchiveEntries(entries)};
 }
 
 export async function loadDriveArchiveSnapshot(

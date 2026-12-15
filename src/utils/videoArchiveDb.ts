@@ -212,10 +212,176 @@ export function mergeRestoredSnapshotAudios(
   };
 }
 
+const SHARED_ROOT_DRIVE_FOLDER_ID = '1APSnx_-qHKh_2BgVuQCqy2ZiLBLt21Bg';
+
+function normalizeArchiveMatchText(value?: string): string {
+  return (value ?? '')
+    .trim()
+    .toLocaleLowerCase('tr-TR')
+    .replace(/\s+/g, ' ');
+}
+
+function getArchiveCalendarDay(iso?: string): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function isDedicatedProjectFolderId(folderId?: string): folderId is string {
+  const trimmed = folderId?.trim();
+  return Boolean(trimmed && trimmed !== SHARED_ROOT_DRIVE_FOLDER_ID);
+}
+
+/**
+ * Fingerprint for exact same-day identical-size duplicate backups of the same project
+ * (e.g., when an export and a Drive update both saved the same 12.8 MB video on the same day).
+ */
+function buildSameDayExactFingerprint(entry: ArchivedTopicEntry): string | null {
+  const size = entry.videoSizeBytes;
+  if (!size || !Number.isFinite(size) || size <= 0) return null;
+  const day = getArchiveCalendarDay(entry.exportedAt);
+  if (!day) return null;
+  const titleKey = normalizeArchiveMatchText(entry.videoTitle || entry.topic);
+  const topicKey = normalizeArchiveMatchText(entry.topic);
+  if (!titleKey && !topicKey) return null;
+  // Round to nearest 100 KB (~0.1 MB) so identical 12.8 MB renders match reliably
+  const sizeBucket = Math.round(size / 102400);
+  return `${titleKey}|${topicKey}|${day}|${sizeBucket}`;
+}
+
+function scoreArchiveEntryCompleteness(entry: ArchivedTopicEntry): number {
+  let score = 0;
+  if (entry.syncedToCloud) score += 8;
+  if (entry.syncedToDrive) score += 8;
+  if (entry.published) score += 4;
+  if (entry.driveSnapshotFileId) score += 3;
+  if (entry.driveVideoFileId) score += 3;
+  if (isDedicatedProjectFolderId(entry.driveFolderId)) score += 2;
+  if (entry.hasVideoBlob) score += 2;
+  if (entry.hasSnapshot) score += 1;
+  return score;
+}
+
+function mergeArchiveEntryPair(
+  existing: ArchivedTopicEntry,
+  incoming: ArchivedTopicEntry,
+  canonicalId: string,
+): ArchivedTopicEntry {
+  const existingTime = Date.parse(existing.exportedAt) || 0;
+  const incomingTime = Date.parse(incoming.exportedAt) || 0;
+  const incomingIsNewer = incomingTime >= existingTime;
+  const latestExportedAt = incomingIsNewer
+    ? incoming.exportedAt || existing.exportedAt
+    : existing.exportedAt || incoming.exportedAt;
+
+  // When merging two entries with the same ID, respect explicit published updates from incoming;
+  // when collapsing two distinct duplicate IDs, preserve `published: true` if either copy was published.
+  const sameId = existing.id === incoming.id;
+  const resolvedPublished = sameId
+    ? incoming.published !== undefined
+      ? incoming.published
+      : existing.published
+    : Boolean(existing.published || incoming.published);
+
+  const primary = incomingIsNewer ? incoming : existing;
+  const secondary = incomingIsNewer ? existing : incoming;
+
+  const resolvedFolderId = isDedicatedProjectFolderId(primary.driveFolderId)
+    ? primary.driveFolderId
+    : isDedicatedProjectFolderId(secondary.driveFolderId)
+      ? secondary.driveFolderId
+      : primary.driveFolderId || secondary.driveFolderId;
+
+  return {
+    ...secondary,
+    ...primary,
+    id: canonicalId,
+    topic: primary.topic || secondary.topic,
+    videoTitle: primary.videoTitle || secondary.videoTitle,
+    exportedAt: latestExportedAt,
+    published: resolvedPublished,
+    publishedAt: primary.publishedAt || secondary.publishedAt,
+    hasVideoBlob: Boolean(existing.hasVideoBlob || incoming.hasVideoBlob),
+    hasCarouselZip: Boolean(
+      existing.hasCarouselZip ||
+        incoming.hasCarouselZip ||
+        existing.driveCarouselZipFileId ||
+        incoming.driveCarouselZipFileId,
+    ),
+    carouselSlideCount:
+      primary.carouselSlideCount || secondary.carouselSlideCount,
+    hasSnapshot: Boolean(existing.hasSnapshot || incoming.hasSnapshot),
+    videoSizeBytes: primary.videoSizeBytes || secondary.videoSizeBytes,
+    syncedToCloud: Boolean(existing.syncedToCloud || incoming.syncedToCloud),
+    syncedToDrive: Boolean(existing.syncedToDrive || incoming.syncedToDrive),
+    driveFolderId: resolvedFolderId,
+    driveFolderName: primary.driveFolderName || secondary.driveFolderName,
+    driveSnapshotFileId:
+      primary.driveSnapshotFileId || secondary.driveSnapshotFileId,
+    driveVideoFileId: primary.driveVideoFileId || secondary.driveVideoFileId,
+    driveVideoWebViewLink:
+      primary.driveVideoWebViewLink || secondary.driveVideoWebViewLink,
+    driveCarouselZipFileId:
+      primary.driveCarouselZipFileId || secondary.driveCarouselZipFileId,
+    driveCarouselZipWebViewLink:
+      primary.driveCarouselZipWebViewLink ||
+      secondary.driveCarouselZipWebViewLink,
+  };
+}
+
+/**
+ * Finds an existing entry in `entries` that represents the same backed-up project
+ * as `candidate` (by ID, Drive snapshot/video/folder ID, or exact same-day size+title match).
+ */
+export function findMatchingArchiveEntry(
+  entries: ArchivedTopicEntry[],
+  candidate: ArchivedTopicEntry,
+): ArchivedTopicEntry | undefined {
+  const candidateFolderId = isDedicatedProjectFolderId(candidate.driveFolderId)
+    ? candidate.driveFolderId
+    : undefined;
+  const candidateFp = buildSameDayExactFingerprint(candidate);
+
+  return entries.find((item) => {
+    if (item.id === candidate.id) return true;
+    if (
+      candidate.driveSnapshotFileId &&
+      item.driveSnapshotFileId === candidate.driveSnapshotFileId
+    ) {
+      return true;
+    }
+    if (
+      candidate.driveVideoFileId &&
+      item.driveVideoFileId === candidate.driveVideoFileId
+    ) {
+      return true;
+    }
+    if (
+      candidateFolderId &&
+      isDedicatedProjectFolderId(item.driveFolderId) &&
+      item.driveFolderId === candidateFolderId
+    ) {
+      return true;
+    }
+    if (candidateFp) {
+      const itemFp = buildSameDayExactFingerprint(item);
+      if (itemFp && itemFp === candidateFp) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
 /**
  * Merges browser-local archive entries with entries loaded from Firestore or
- * Google Drive, deduplicating by entry id (or driveSnapshotFileId) and sorting
- * newest-first.
+ * Google Drive, deduplicating by entry id, Drive snapshot/video/folder ID, and
+ * exact same-day duplicate backups, then sorting newest-first.
  */
 export function mergeLocalAndDriveArchiveEntries(
   localEntries: ArchivedTopicEntry[],
@@ -223,71 +389,84 @@ export function mergeLocalAndDriveArchiveEntries(
 ): ArchivedTopicEntry[] {
   const byId = new Map<string, ArchivedTopicEntry>();
   const snapshotIdToEntryId = new Map<string, string>();
+  const videoIdToEntryId = new Map<string, string>();
+  const folderIdToEntryId = new Map<string, string>();
+  const exactFpToEntryId = new Map<string, string>();
 
-  for (const local of localEntries) {
-    byId.set(local.id, local);
-    if (local.driveSnapshotFileId) {
-      snapshotIdToEntryId.set(local.driveSnapshotFileId, local.id);
+  const indexEntry = (entry: ArchivedTopicEntry) => {
+    if (entry.driveSnapshotFileId) {
+      snapshotIdToEntryId.set(entry.driveSnapshotFileId, entry.id);
     }
-  }
+    if (entry.driveVideoFileId) {
+      videoIdToEntryId.set(entry.driveVideoFileId, entry.id);
+    }
+    if (isDedicatedProjectFolderId(entry.driveFolderId)) {
+      folderIdToEntryId.set(entry.driveFolderId, entry.id);
+    }
+    const fp = buildSameDayExactFingerprint(entry);
+    if (fp) {
+      exactFpToEntryId.set(fp, entry.id);
+    }
+  };
 
-  for (const remote of remoteEntries) {
-    const matchedId =
-      byId.has(remote.id)
-        ? remote.id
-        : remote.driveSnapshotFileId
-          ? snapshotIdToEntryId.get(remote.driveSnapshotFileId)
-          : undefined;
+  const findMatchedId = (entry: ArchivedTopicEntry): string | undefined => {
+    if (byId.has(entry.id)) return entry.id;
+    if (entry.driveSnapshotFileId) {
+      const hit = snapshotIdToEntryId.get(entry.driveSnapshotFileId);
+      if (hit && byId.has(hit)) return hit;
+    }
+    if (entry.driveVideoFileId) {
+      const hit = videoIdToEntryId.get(entry.driveVideoFileId);
+      if (hit && byId.has(hit)) return hit;
+    }
+    if (isDedicatedProjectFolderId(entry.driveFolderId)) {
+      const hit = folderIdToEntryId.get(entry.driveFolderId);
+      if (hit && byId.has(hit)) return hit;
+    }
+    const fp = buildSameDayExactFingerprint(entry);
+    if (fp) {
+      const hit = exactFpToEntryId.get(fp);
+      if (hit && byId.has(hit)) return hit;
+    }
+    return undefined;
+  };
 
-    if (matchedId) {
-      const existing = byId.get(matchedId)!;
-      const existingTime = Date.parse(existing.exportedAt) || 0;
-      const remoteTime = Date.parse(remote.exportedAt) || 0;
-      const latestExportedAt =
-        remoteTime >= existingTime
-          ? remote.exportedAt || existing.exportedAt
-          : existing.exportedAt || remote.exportedAt;
-      byId.set(matchedId, {
-        ...existing,
-        ...remote,
-        id: matchedId,
-        topic: remote.topic || existing.topic,
-        videoTitle: remote.videoTitle || existing.videoTitle,
-        exportedAt: latestExportedAt,
-        published:
-          remote.published !== undefined ? remote.published : existing.published,
-        publishedAt: remote.publishedAt || existing.publishedAt,
-        hasVideoBlob: Boolean(existing.hasVideoBlob),
-        hasCarouselZip: Boolean(
-          existing.hasCarouselZip || remote.hasCarouselZip || remote.driveCarouselZipFileId,
-        ),
-        carouselSlideCount:
-          remote.carouselSlideCount || existing.carouselSlideCount,
-        hasSnapshot: Boolean(existing.hasSnapshot || remote.hasSnapshot),
-        videoSizeBytes: remote.videoSizeBytes || existing.videoSizeBytes,
-        syncedToCloud: Boolean(existing.syncedToCloud || remote.syncedToCloud),
-        syncedToDrive: Boolean(existing.syncedToDrive || remote.syncedToDrive),
-        driveFolderId: remote.driveFolderId || existing.driveFolderId,
-        driveFolderName: remote.driveFolderName || existing.driveFolderName,
-        driveSnapshotFileId:
-          remote.driveSnapshotFileId || existing.driveSnapshotFileId,
-        driveVideoFileId: remote.driveVideoFileId || existing.driveVideoFileId,
-        driveVideoWebViewLink:
-          remote.driveVideoWebViewLink || existing.driveVideoWebViewLink,
-        driveCarouselZipFileId:
-          remote.driveCarouselZipFileId || existing.driveCarouselZipFileId,
-        driveCarouselZipWebViewLink:
-          remote.driveCarouselZipWebViewLink ||
-          existing.driveCarouselZipWebViewLink,
-      });
-    } else {
-      byId.set(remote.id, {
-        ...remote,
-      });
-      if (remote.driveSnapshotFileId) {
-        snapshotIdToEntryId.set(remote.driveSnapshotFileId, remote.id);
+  const ingest = (entry: ArchivedTopicEntry, preferIncomingIdOnTie: boolean) => {
+    const matchedId = findMatchedId(entry);
+    if (!matchedId) {
+      const copy = {...entry};
+      byId.set(copy.id, copy);
+      indexEntry(copy);
+      return;
+    }
+
+    const existing = byId.get(matchedId)!;
+    // Keep the more authoritative canonical ID when collapsing two distinct IDs
+    let canonicalId = matchedId;
+    if (existing.id !== entry.id) {
+      const existingScore = scoreArchiveEntryCompleteness(existing);
+      const incomingScore = scoreArchiveEntryCompleteness(entry);
+      if (
+        incomingScore > existingScore ||
+        (incomingScore === existingScore && preferIncomingIdOnTie)
+      ) {
+        canonicalId = entry.id;
       }
     }
+
+    const merged = mergeArchiveEntryPair(existing, entry, canonicalId);
+    if (canonicalId !== matchedId) {
+      byId.delete(matchedId);
+    }
+    byId.set(canonicalId, merged);
+    indexEntry(merged);
+  };
+
+  for (const local of localEntries) {
+    ingest(local, false);
+  }
+  for (const remote of remoteEntries) {
+    ingest(remote, false);
   }
 
   return Array.from(byId.values()).sort((a, b) => {
@@ -295,6 +474,43 @@ export function mergeLocalAndDriveArchiveEntries(
     const timeB = Date.parse(b.exportedAt) || 0;
     return timeB - timeA;
   });
+}
+
+export function deduplicateArchiveEntries(
+  entries: ArchivedTopicEntry[],
+): ArchivedTopicEntry[] {
+  return mergeLocalAndDriveArchiveEntries(entries, []);
+}
+
+/**
+ * Identifies redundant duplicate Firestore document IDs among cloud archive entries
+ * that point to the exact same project (same Drive folder/snapshot/video or exact
+ * same-day identical backup), always keeping the richest/newest canonical entry.
+ */
+export function findRedundantCloudArchiveIds(
+  cloudEntries: ArchivedTopicEntry[],
+): string[] {
+  if (cloudEntries.length <= 1) return [];
+  const sorted = [...cloudEntries].sort((a, b) => {
+    const scoreDiff =
+      scoreArchiveEntryCompleteness(b) - scoreArchiveEntryCompleteness(a);
+    if (scoreDiff !== 0) return scoreDiff;
+    return (Date.parse(b.exportedAt) || 0) - (Date.parse(a.exportedAt) || 0);
+  });
+
+  const kept: ArchivedTopicEntry[] = [];
+  const redundantIds: string[] = [];
+
+  for (const entry of sorted) {
+    const match = findMatchingArchiveEntry(kept, entry);
+    if (match && match.id !== entry.id) {
+      redundantIds.push(entry.id);
+    } else if (!match) {
+      kept.push(entry);
+    }
+  }
+
+  return redundantIds;
 }
 
 const ARCHIVE_DB_NAME = 'zamansizi_video_archive_v1';

@@ -119,7 +119,10 @@ import {
   saveStudioDraft,
 } from './utils/draftStorage';
 import {
+  deduplicateArchiveEntries,
   deleteArchivedVideoRecord,
+  findMatchingArchiveEntry,
+  findRedundantCloudArchiveIds,
   getArchivedVideoRecord,
   hasUsableSceneAudios,
   mergeLocalAndDriveArchiveEntries,
@@ -1443,7 +1446,9 @@ export default function App() {
         const raw = window.localStorage.getItem(ARCHIVED_TOPICS_STORAGE_KEY);
         if (!raw) return [];
         const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? (parsed as ArchivedTopicEntry[]) : [];
+        return Array.isArray(parsed)
+          ? deduplicateArchiveEntries(parsed as ArchivedTopicEntry[])
+          : [];
       } catch {
         return [];
       }
@@ -4957,13 +4962,27 @@ export default function App() {
       ).trim();
       if (exportedTopicTitle) {
         const exportedKey = normalizeTopicKey(exportedTopicTitle);
-        const entryId = `${Date.now()}`;
+        const linkedActiveEntry = activeDriveProject
+          ? archivedTopics.find(
+              (item) =>
+                (activeDriveProject.archiveEntryId &&
+                  item.id === activeDriveProject.archiveEntryId) ||
+                (activeDriveProject.folderId &&
+                  item.driveFolderId === activeDriveProject.folderId),
+            )
+          : undefined;
+        const entryId =
+          linkedActiveEntry?.id ??
+          activeDriveProject?.archiveEntryId ??
+          `${Date.now()}`;
         const exportedAtIso = new Date().toISOString();
         const supersededLocalOnlyIds = archivedTopics
           .filter(
             (item) =>
+              item.id !== entryId &&
               normalizeTopicKey(item.topic) === exportedKey &&
-              !item.syncedToDrive,
+              !item.syncedToDrive &&
+              !item.syncedToCloud,
           )
           .map((item) => item.id);
 
@@ -5027,30 +5046,47 @@ export default function App() {
           snapshot,
         });
 
-        const baseEntry: ArchivedTopicEntry = {
-          id: entryId,
-          topic: snapshot.topic,
-          videoTitle: exportedTopicTitle,
-          category,
-          visualDensity,
-          exportedAt: exportedAtIso,
-          hasVideoBlob: savedDb,
-          hasSnapshot: savedDb,
-          videoSizeBytes: videoBlob.size,
-          syncedToCloud: false,
-          syncedToDrive: false,
-        };
+        const baseEntry: ArchivedTopicEntry = linkedActiveEntry
+          ? {
+              ...linkedActiveEntry,
+              id: entryId,
+              topic: snapshot.topic,
+              videoTitle: exportedTopicTitle,
+              category,
+              visualDensity,
+              exportedAt: exportedAtIso,
+              hasVideoBlob: savedDb,
+              hasSnapshot: savedDb,
+              videoSizeBytes: videoBlob.size,
+              driveFolderId:
+                linkedActiveEntry.driveFolderId || activeDriveProject?.folderId,
+            }
+          : {
+              id: entryId,
+              topic: snapshot.topic,
+              videoTitle: exportedTopicTitle,
+              category,
+              visualDensity,
+              exportedAt: exportedAtIso,
+              hasVideoBlob: savedDb,
+              hasSnapshot: savedDb,
+              videoSizeBytes: videoBlob.size,
+              syncedToCloud: false,
+              syncedToDrive: false,
+              driveFolderId: activeDriveProject?.folderId,
+            };
 
         setArchivedTopics((prev) => {
           const filtered = prev.filter(
             (item) =>
+              item.id !== entryId &&
               !(
                 normalizeTopicKey(item.topic) === exportedKey &&
                 !item.syncedToDrive &&
                 !item.syncedToCloud
               ),
           );
-          return [baseEntry, ...filtered];
+          return deduplicateArchiveEntries([baseEntry, ...filtered]);
         });
 
         // 1. Always persist permanently to Firebase Cloud Archive whenever signed in
@@ -5096,21 +5132,24 @@ export default function App() {
                   title: s.title,
                   dataUrl: s.image,
                 })),
+                mode: baseEntry.driveFolderId ? 'update' : undefined,
               },
             );
             setDriveArchiveFolderId(ZAMANSIZ_DRIVE_TARGET_FOLDER_ID);
             setArchivedTopics((prev) =>
-              prev.map((item) =>
-                item.id === entryId
-                  ? {
-                      ...item,
-                      ...syncedEntry,
-                      syncedToCloud: Boolean(
-                        item.syncedToCloud || baseEntry.syncedToCloud,
-                      ),
-                      hasVideoBlob: item.hasVideoBlob,
-                    }
-                  : item,
+              deduplicateArchiveEntries(
+                prev.map((item) =>
+                  item.id === entryId
+                    ? {
+                        ...item,
+                        ...syncedEntry,
+                        syncedToCloud: Boolean(
+                          item.syncedToCloud || baseEntry.syncedToCloud,
+                        ),
+                        hasVideoBlob: item.hasVideoBlob,
+                      }
+                    : item,
+                ),
               ),
             );
             if (currentCloudUid) {
@@ -5249,7 +5288,15 @@ export default function App() {
     try {
       const {entries, snapshots} = await listFirestoreArchiveEntries(uid);
       if (entries.length > 0) {
-        for (const entry of entries) {
+        const redundantCloudIds = findRedundantCloudArchiveIds(entries);
+        for (const dupId of redundantCloudIds) {
+          void deleteFirestoreArchiveEntry(dupId).catch(() => {});
+        }
+        const redundantSet = new Set(redundantCloudIds);
+        const cleanCloudEntries = deduplicateArchiveEntries(
+          entries.filter((e) => !redundantSet.has(e.id)),
+        );
+        for (const entry of cleanCloudEntries) {
           const cloudSnap = snapshots[entry.id];
           if (cloudSnap) {
             const existingLocal = await getArchivedVideoRecord(entry.id);
@@ -5265,7 +5312,10 @@ export default function App() {
         }
         setDriveArchiveFolderId(ZAMANSIZ_DRIVE_TARGET_FOLDER_ID);
         setArchivedTopics((prev) =>
-          mergeLocalAndDriveArchiveEntries(prev, entries),
+          mergeLocalAndDriveArchiveEntries(
+            prev.filter((item) => !redundantSet.has(item.id)),
+            cleanCloudEntries,
+          ),
         );
       }
     } catch (err) {
@@ -5314,8 +5364,21 @@ export default function App() {
         }
         setDriveArchiveConnected(true);
 
-        if (cloudResult.entries.length > 0) {
-          for (const entry of cloudResult.entries) {
+        const redundantCloudIds = findRedundantCloudArchiveIds(
+          cloudResult.entries,
+        );
+        const redundantSet = new Set(redundantCloudIds);
+        if (cloudUid && redundantCloudIds.length > 0) {
+          for (const dupId of redundantCloudIds) {
+            void deleteFirestoreArchiveEntry(dupId).catch(() => {});
+          }
+        }
+        const cleanCloudEntries = deduplicateArchiveEntries(
+          cloudResult.entries.filter((e) => !redundantSet.has(e.id)),
+        );
+
+        if (cleanCloudEntries.length > 0) {
+          for (const entry of cleanCloudEntries) {
             const cloudSnap = cloudResult.snapshots[entry.id];
             if (cloudSnap) {
               const existingLocal = await getArchivedVideoRecord(entry.id);
@@ -5331,27 +5394,44 @@ export default function App() {
           }
         }
 
-        // Mirror Drive-only archive entries into Firestore so they remain visible on future reloads without Drive login
+        // Mirror Drive-only archive entries into Firestore without duplicating existing cloud docs
         if (cloudUid && driveEntries.length > 0) {
-          const cloudIds = new Set(cloudResult.entries.map((e) => e.id));
           for (const driveEntry of driveEntries) {
-            if (!cloudIds.has(driveEntry.id)) {
+            const matchedCloud = findMatchingArchiveEntry(
+              cleanCloudEntries,
+              driveEntry,
+            );
+            if (!matchedCloud) {
               void updateFirestoreArchiveDriveSync(cloudUid, driveEntry).catch(
                 () => {
                   // ignore best-effort mirror failure
                 },
               );
+            } else if (
+              !matchedCloud.syncedToDrive ||
+              !matchedCloud.driveFolderId ||
+              !matchedCloud.driveSnapshotFileId
+            ) {
+              void updateFirestoreArchiveDriveSync(cloudUid, {
+                ...driveEntry,
+                id: matchedCloud.id,
+              }).catch(() => {
+                // ignore best-effort metadata repair failure
+              });
             }
           }
         }
 
         const combinedRemote = mergeLocalAndDriveArchiveEntries(
-          cloudResult.entries,
+          cleanCloudEntries,
           driveEntries,
         );
         if (combinedRemote.length > 0) {
           setArchivedTopics((prev) =>
-            mergeLocalAndDriveArchiveEntries(prev, combinedRemote),
+            mergeLocalAndDriveArchiveEntries(
+              prev.filter((item) => !redundantSet.has(item.id)),
+              combinedRemote,
+            ),
           );
         }
       } catch (err) {
@@ -6680,7 +6760,8 @@ export default function App() {
             )
           : undefined;
 
-      const isUpdate = mode === 'update' && Boolean(activeDriveProject?.folderId);
+      const hadActiveDriveProject = Boolean(activeDriveProject?.folderId);
+      const isUpdate = mode === 'update' && hadActiveDriveProject;
       const entryId = isUpdate
         ? linkedEntry?.id ?? activeDriveProject?.archiveEntryId ?? `${Date.now()}`
         : `${Date.now()}`;
@@ -6767,10 +6848,7 @@ export default function App() {
         const next = exists
           ? prev.map((item) => (item.id === entryId ? finalEntry : item))
           : [finalEntry, ...prev];
-        return [...next].sort(
-          (a, b) =>
-            (Date.parse(b.exportedAt) || 0) - (Date.parse(a.exportedAt) || 0),
-        );
+        return deduplicateArchiveEntries(next);
       });
 
       const resolvedFolderId =
@@ -6802,7 +6880,9 @@ export default function App() {
         kind: 'success',
         message: isUpdate
           ? `Mevcut Drive kaydı ve klasör adı "${resolvedFolderName}" olarak güncellendi.`
-          : `Güncel tarihle yeni "${resolvedFolderName}" klasörüne sıfırdan kaydedildi.`,
+          : hadActiveDriveProject
+            ? `Güncel tarihle yeni "${resolvedFolderName}" klasörüne sıfırdan kaydedildi.`
+            : `Video indirilmeden "${resolvedFolderName}" klasörüne ve arşive yedeklendi.`,
         folderLink: resolvedFolderLink,
       });
     } catch (err) {
@@ -10343,15 +10423,63 @@ export default function App() {
                       >
                         {buildError && <span>{buildError}</span>}
                         {scriptError && <span className="font-medium">{scriptError}</span>}
-                        {scriptError && (
-                          <button
-                            type="button"
-                            onClick={() => setWizardStep(1)}
-                            className="self-start rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100 cursor-pointer"
-                          >
-                            1. Adıma Dön: Senaryo & Kurgu
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {buildError && selectedPreset.engineMode === 'elevenlabs' && (
+                            <>
+                              {!ttsQuota.isExhausted && (
+                                <button
+                                  type="button"
+                                  disabled={isBuildingVideo}
+                                  onClick={() => {
+                                    const geminiPreset =
+                                      NARRATOR_PRESETS.find(
+                                        (p) => getNarratorTabForPreset(p) === 'gemini',
+                                      ) ?? NARRATOR_PRESETS[0];
+                                    setSelectedPreset(geminiPreset);
+                                    setNarratorTab('gemini');
+                                    setBuildError(null);
+                                    void handleBuildNewVideo({
+                                      presetOverride: geminiPreset,
+                                      skipQuotaConfirm: true,
+                                      anchor: 'step3-bottom',
+                                    });
+                                  }}
+                                  className="rounded-lg bg-[#221F1C] px-3 py-1.5 text-xs font-medium text-[#F5F0E6] hover:bg-[#3D3832] disabled:opacity-50 cursor-pointer"
+                                >
+                                  Gemini Sesiyle Devam Et
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isBuildingVideo}
+                                onClick={() => {
+                                  const freePreset =
+                                    getMatchingFreeNarratorPreset(selectedPreset);
+                                  setSelectedPreset(freePreset);
+                                  setNarratorTab('free');
+                                  setBuildError(null);
+                                  void handleBuildNewVideo({
+                                    presetOverride: freePreset,
+                                    skipQuotaConfirm: true,
+                                    anchor: 'step3-bottom',
+                                  });
+                                }}
+                                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-900 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                              >
+                                Kotasız Sesle Devam Et (0 Kota)
+                              </button>
+                            </>
+                          )}
+                          {scriptError && (
+                            <button
+                              type="button"
+                              onClick={() => setWizardStep(1)}
+                              className="self-start rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100 cursor-pointer"
+                            >
+                              1. Adıma Dön: Senaryo & Kurgu
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 
@@ -10594,9 +10722,55 @@ export default function App() {
           {buildError && (
             <div
               data-testid="build-error"
-              className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800"
+              className="mt-4 flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800"
             >
-              {buildError}
+              <span>{buildError}</span>
+              {selectedPreset.engineMode === 'elevenlabs' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {!ttsQuota.isExhausted && (
+                    <button
+                      type="button"
+                      disabled={isBuildingVideo}
+                      onClick={() => {
+                        const geminiPreset =
+                          NARRATOR_PRESETS.find(
+                            (p) => getNarratorTabForPreset(p) === 'gemini',
+                          ) ?? NARRATOR_PRESETS[0];
+                        setSelectedPreset(geminiPreset);
+                        setNarratorTab('gemini');
+                        setBuildError(null);
+                        void handleBuildNewVideo({
+                          presetOverride: geminiPreset,
+                          skipQuotaConfirm: true,
+                          anchor: 'scenes',
+                        });
+                      }}
+                      className="rounded-lg bg-[#221F1C] px-3 py-1.5 text-xs font-medium text-[#F5F0E6] hover:bg-[#3D3832] disabled:opacity-50 cursor-pointer"
+                    >
+                      Gemini Sesiyle Devam Et
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isBuildingVideo}
+                    onClick={() => {
+                      const freePreset =
+                        getMatchingFreeNarratorPreset(selectedPreset);
+                      setSelectedPreset(freePreset);
+                      setNarratorTab('free');
+                      setBuildError(null);
+                      void handleBuildNewVideo({
+                        presetOverride: freePreset,
+                        skipQuotaConfirm: true,
+                        anchor: 'scenes',
+                      });
+                    }}
+                    className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-900 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    Kotasız Sesle Devam Et (0 Kota)
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {batchDownloadNote && (
@@ -11518,7 +11692,55 @@ export default function App() {
                         : 'Videoyu İndir (.mp4 · 1080p)'}
                     </span>
                   </button>
+
+                  {!activeDriveProject && (
+                    <button
+                      type="button"
+                      disabled={
+                        isExportingVideo ||
+                        activeDriveSyncAction !== 'idle' ||
+                        isGeneratingVoice ||
+                        isBuildingVideo
+                      }
+                      onClick={() => void handleSyncActiveDriveProject('create')}
+                      className="inline-flex items-center gap-2 rounded-lg border border-amber-700/60 bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Upload className="h-4 w-4 text-amber-800" />
+                      <span>
+                        {activeDriveSyncAction === 'create'
+                          ? `Drive'a Yedekleniyor (%${activeDriveSyncProgress})`
+                          : "Drive'a Yedekle (İndirmeden)"}
+                      </span>
+                    </button>
+                  )}
                 </div>
+
+                {!activeDriveProject && activeDriveSyncNotice && (
+                  <div
+                    className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs ${
+                      activeDriveSyncNotice.kind === 'error'
+                        ? 'border-red-200 bg-red-50 text-red-800'
+                        : 'border-emerald-200 bg-emerald-50/90 text-emerald-950'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {activeDriveSyncNotice.kind === 'success' && (
+                        <Check className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                      )}
+                      <span>{activeDriveSyncNotice.message}</span>
+                    </span>
+                    {activeDriveSyncNotice.folderLink && (
+                      <a
+                        href={activeDriveSyncNotice.folderLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold underline underline-offset-2 hover:opacity-80"
+                      >
+                        Drive&apos;da Aç
+                      </a>
+                    )}
+                  </div>
+                )}
 
                 {/* Active Drive Project Quick Actions: Update In-Place vs Save Fresh With Today's Date */}
                 {activeDriveProject && (

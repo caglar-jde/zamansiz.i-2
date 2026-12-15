@@ -269,4 +269,81 @@ test('mergeLocalAndDriveArchiveEntries keeps the newer exportedAt when an entry 
   assert.equal(merged[0].exportedAt, '2026-12-14T11:15:00.000Z');
 });
 
+test('mergeLocalAndDriveArchiveEntries collapses duplicates sharing the same Drive project folder or exact same-day backup', async () => {
+  const {
+    deduplicateArchiveEntries,
+    findMatchingArchiveEntry,
+    findRedundantCloudArchiveIds,
+  } = await import('./videoArchiveDb');
+
+  const first: ArchivedTopicEntry = {
+    id: '1797111000001',
+    topic: "Sürekli 'İyiyim' Demek Ruhunu Nasıl Sessizce Çürütür?",
+    videoTitle: 'Sessiz Çürüme',
+    category: 'tarih',
+    visualDensity: 'dynamic',
+    exportedAt: '2026-12-15T18:00:00.000Z',
+    published: true,
+    videoSizeBytes: 13_421_772,
+    syncedToCloud: true,
+    syncedToDrive: true,
+    driveFolderId: 'folder-sessiz-1',
+    driveSnapshotFileId: 'snap-1',
+    driveVideoFileId: 'vid-1',
+  };
+  const sameFolderDup: ArchivedTopicEntry = {
+    ...first,
+    id: '1797111999999',
+    exportedAt: '2026-12-15T18:05:00.000Z',
+    driveSnapshotFileId: 'snap-2',
+    driveVideoFileId: 'vid-2',
+  };
+  const sameDayExactDup: ArchivedTopicEntry = {
+    ...first,
+    id: '1797112888888',
+    exportedAt: '2026-12-15T18:10:00.000Z',
+    driveFolderId: 'folder-sessiz-2',
+    driveSnapshotFileId: 'snap-3',
+    driveVideoFileId: 'vid-3',
+  };
+  const distinctProject: ArchivedTopicEntry = {
+    id: '1797113000000',
+    topic: 'Zamanı gerçekten yaşıyor musun?',
+    videoTitle: 'Zamanın İflâsı',
+    category: 'stoacilik',
+    visualDensity: 'dynamic',
+    exportedAt: '2026-12-15T18:12:00.000Z',
+    videoSizeBytes: 24_431_820,
+    syncedToCloud: true,
+    syncedToDrive: true,
+    driveFolderId: 'folder-zaman',
+  };
+
+  const deduped = deduplicateArchiveEntries([
+    first,
+    sameFolderDup,
+    sameDayExactDup,
+    distinctProject,
+  ]);
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped.filter((e) => e.videoTitle === 'Sessiz Çürüme').length, 1);
+  assert.equal(
+    deduped.find((e) => e.videoTitle === 'Sessiz Çürüme')?.published,
+    true,
+  );
+
+  assert.ok(findMatchingArchiveEntry([first], sameFolderDup));
+  assert.ok(findMatchingArchiveEntry([first], sameDayExactDup));
+  assert.equal(findMatchingArchiveEntry([first], distinctProject), undefined);
+
+  const redundant = findRedundantCloudArchiveIds([
+    first,
+    sameFolderDup,
+    sameDayExactDup,
+    distinctProject,
+  ]);
+  assert.equal(redundant.length, 2);
+  assert.ok(!redundant.includes(distinctProject.id));
+});
+
 
