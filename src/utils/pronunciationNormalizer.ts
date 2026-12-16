@@ -164,7 +164,13 @@ export function normalizeSpeechPronunciation(
   rawText: string,
   language: SpeechLanguage = 'tr',
 ): string {
-  const text = String(rawText ?? '').trim();
+  // Strip accidental markdown emphasis or stray formatting symbols that can trip TTS cadence
+  const text = String(rawText ?? '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/[*_`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!text) return '';
   if (language === 'en') {
     return text;
@@ -176,6 +182,29 @@ export function normalizeSpeechPronunciation(
     normalized = normalized.replace(rule.regex, rule.spoken);
   }
   return normalized;
+}
+
+/**
+ * Resolves the explicit BCP-47 language code sent to Gemini TTS (`speechConfig.languageCode` /
+ * `speech_config[].language`) and Edge Neural TTS (`voiceLocale`) so multilingual voices
+ * never guess English on Turkish homographs like "her", "son", "can", "an", or "on".
+ */
+export function resolveTtsLanguageCode(
+  language: SpeechLanguage = 'tr',
+): 'tr-TR' | 'en-US' {
+  return language === 'en' ? 'en-US' : 'tr-TR';
+}
+
+/**
+ * Explicit Turkish phonetics guard appended to Gemini TTS style metadata for Turkish scripts,
+ * preventing multilingual models from reading short Turkish words ("her", "son", "can", "an")
+ * with English pronunciation (e.g. "her" -> "hör").
+ */
+export function buildTurkishPhoneticsStyleHint(
+  language: SpeechLanguage = 'tr',
+): string {
+  if (language === 'en') return '';
+  return 'Use strictly native Istanbul Turkish (tr-TR) phonetics for every single word without any English accent; read short Turkish words like "her", "son", "can", "an", "on", "bir", "ben", "sen" strictly with Turkish vowels and consonants (never pronounce "her" as English "hör").';
 }
 
 /**
@@ -218,7 +247,10 @@ export function buildGeminiDirectorPrompt(options: {
   whisperSplit?: {leadText: string; whisperText: string} | null;
 }): string {
   const {textPayload, style, language, whisperSplit} = options;
-  const langName = language === 'en' ? 'English' : 'Turkish';
+  const langLine =
+    language === 'en'
+      ? 'Language: Natural, authentic English (en-US).'
+      : 'Language: Pure native Istanbul Turkish (tr-TR). Apply strict Turkish phonetics to EVERY word — never pronounce Turkish words like "her", "son", "can", "an", "on", or "bir" with English sounds (e.g. read "her" with crisp Turkish /e/ and /r/, never "hör").';
 
   if (whisperSplit && whisperSplit.whisperText) {
     const transcript = whisperSplit.leadText
@@ -226,7 +258,7 @@ export function buildGeminiDirectorPrompt(options: {
       : `[whispering] ${whisperSplit.whisperText}`;
     return [
       '### DIRECTOR NOTES',
-      `Language: Natural, authentic ${langName}.`,
+      langLine,
       `Voice & Emotion: ${style}`,
       'Delivery: Speak the opening words in your natural, warm human voice. At the [whispering] cue, drop seamlessly in one organic human breath into a genuine, soft, quiet, close-mic breathy whisper for the entire remaining phrase. Never stop abruptly, never exaggerate theatrically, and never read bracketed cues aloud.',
       '',
@@ -237,7 +269,7 @@ export function buildGeminiDirectorPrompt(options: {
 
   return [
     '### DIRECTOR NOTES',
-    `Language: Natural, authentic ${langName}.`,
+    langLine,
     `Voice & Emotion: ${style}`,
     'Delivery: Speak like a real human narrator — natural breathing, authentic rhythm, unforced intonation, and calm pauses at punctuation. Read ONLY the transcript below; never read labels, instructions, or dots aloud.',
     '',

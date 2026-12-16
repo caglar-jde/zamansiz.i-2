@@ -197,9 +197,9 @@ test('containsForeignPronunciationTerm detects foreign nouns without false posit
   assert.equal(containsForeignPronunciationTerm('Carl Jung gölge arketipinden söz eder.'), true);
 });
 
-test('buildGeminiDirectorPrompt embeds native [whispering] tag without crisp-diction override', () => {
+test('buildGeminiDirectorPrompt embeds native [whispering] tag without crisp-diction override and enforces Turkish tr-TR phonetics', () => {
   const prompt = buildGeminiDirectorPrompt({
-    textPayload: 'Günün sonunda herkes gitti, sessizce yok olmaktır o.',
+    textPayload: 'Her sabah aynı sessizliğe uyanıyorsun.',
     style: 'Warm intimate Turkish storyteller',
     language: 'tr',
     whisperSplit: {
@@ -209,9 +209,32 @@ test('buildGeminiDirectorPrompt embeds native [whispering] tag without crisp-dic
   });
   assert.ok(prompt.includes('### DIRECTOR NOTES'));
   assert.ok(prompt.includes('### TRANSCRIPT'));
+  assert.ok(prompt.includes('tr-TR'));
+  assert.ok(prompt.includes('never "hör"'));
   assert.ok(prompt.includes('Günün sonunda herkes gitti, sessizce [whispering] yok olmaktır o.'));
   assert.ok(!prompt.includes('crisp studio diction'));
 });
+
+test('resolveTtsLanguageCode and buildTurkishPhoneticsStyleHint enforce tr-TR phonetics and prevent English "hör" bleed', async () => {
+  const mod = await import('./pronunciationNormalizer');
+  assert.equal(mod.resolveTtsLanguageCode('tr'), 'tr-TR');
+  assert.equal(mod.resolveTtsLanguageCode('bilingual'), 'tr-TR');
+  assert.equal(mod.resolveTtsLanguageCode('en'), 'en-US');
+
+  const trHint = mod.buildTurkishPhoneticsStyleHint('tr');
+  assert.ok(trHint.includes('tr-TR'));
+  assert.ok(trHint.includes('"her"'));
+  assert.ok(trHint.includes('hör'));
+  assert.equal(mod.buildTurkishPhoneticsStyleHint('en'), '');
+});
+
+test('normalizeSpeechPronunciation strips markdown formatting noise cleanly', () => {
+  assert.equal(
+    normalizeSpeechPronunciation('**Her** sabah *yeni* bir başlangıçtır.', 'tr'),
+    'Her sabah yeni bir başlangıçtır.',
+  );
+});
+
 
 
 

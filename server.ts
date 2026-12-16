@@ -55,9 +55,11 @@ import {
   buildNaturalFlowFinalWhisperPrompt,
   buildPronunciationStyleHint,
   buildPureWhisperTailStylePrompt,
+  buildTurkishPhoneticsStyleHint,
   containsForeignPronunciationTerm,
   normalizeSpeechPronunciation,
   prepareFinalWhisperSpeechText,
+  resolveTtsLanguageCode,
   splitFinalWhisperClause,
   type SpeechLanguage,
 } from './src/utils/pronunciationNormalizer.ts';
@@ -83,10 +85,12 @@ import {
 } from './src/utils/turkishLongVowels.ts';
 import {
   DIRECT_HOOK_OPENING_RULES,
+  NARRATIVE_COHERENCE_RULES,
   RETENTION_ESCALATION_RULES,
   SCRIPT_PROMPT_VERSION,
   buildAllHookOptionsInstructions,
   buildHookStyleInstruction,
+  buildSceneRevisionContinuityRule,
   buildSceneRoleRule,
 } from './src/utils/scriptPromptRules.ts';
 import {
@@ -468,13 +472,22 @@ async function generateTextWithFallback(
     contents: unknown;
     config: Record<string, unknown>;
     useThinkingLow?: boolean;
+    thinkingLevel?: 'low' | 'medium' | 'high';
     fallbackAttempts?: number;
   },
 ) {
   if (Date.now() >= primaryTextModelCooldownUntil) {
     try {
-      const primaryConfig = params.useThinkingLow
-        ? {...params.config, thinkingConfig: {thinkingLevel: ThinkingLevel.LOW}}
+      const resolvedThinking =
+        params.thinkingLevel === 'high'
+          ? ThinkingLevel.HIGH
+          : params.thinkingLevel === 'medium'
+            ? ThinkingLevel.MEDIUM
+            : params.thinkingLevel === 'low' || params.useThinkingLow
+              ? ThinkingLevel.LOW
+              : undefined;
+      const primaryConfig = resolvedThinking
+        ? {...params.config, thinkingConfig: {thinkingLevel: resolvedThinking}}
         : params.config;
       return await withRetry(
         () =>
@@ -1010,6 +1023,7 @@ async function startServer() {
         freshAngleInstruction,
         `Kategori: ${category}`,
         `Anlatım Tonu: ${tone}`,
+        NARRATIVE_COHERENCE_RULES,
         DIRECT_HOOK_OPENING_RULES,
         hookInstruction,
         RETENTION_ESCALATION_RULES,
@@ -1199,7 +1213,7 @@ async function startServer() {
       const response = await generateTextWithFallback(ai, {
         contents: contentsPayload,
         config: schemaConfig,
-        useThinkingLow: true,
+        thinkingLevel: 'medium',
         fallbackAttempts: 3,
       });
 
@@ -1331,6 +1345,10 @@ async function startServer() {
             : 'Dil: Tüm metinleri doğal, edebi TÜRKÇE yaz. captionSecondary alanını boş string ("") bırak.';
 
       const roleRule = buildSceneRoleRule(sceneIndex, hookStyle);
+      const continuityRule = buildSceneRevisionContinuityRule(
+        sceneIndex,
+        scenesList,
+      );
 
       const contextLines = scenesList
         .map((sc, idx) => {
@@ -1350,10 +1368,12 @@ async function startServer() {
         'MEVCUT 5 SAHNELİK AKIŞ:',
         contextLines,
         '',
-        `GÖREV: SADECE Sahne ${sceneIndex + 1} metnini yeniden yaz. Önceki ve sonraki sahnelerle yüksek gerilimli, kesintisiz bir akış kur; bu sahne tek başına okunduğunda bile kanca kadar vurucu olsun.`,
+        `GÖREV: SADECE Sahne ${sceneIndex + 1} metnini yeniden yaz. Önceki ve sonraki sahnelerle %100 mantıklı, kopukluksuz ve akıcı bir köprü kur; aynı konunun içinde kalarak daha net, doğal ve vurucu bir alternatif yaz.`,
+        NARRATIVE_COHERENCE_RULES,
+        continuityRule,
         roleRule,
         previousLine
-          ? `ÖNCEKİ BEĞENİLMEYEN SAHNE METNİ: "${previousLine}" — Bu metindeki aynı cümle yapısını ve benzetmeyi ASLA tekrarlama; çok daha çarpıcı, çıplak, özgün ve can alıcı bir alternatif yaz.`
+          ? `ÖNCEKİ BEĞENİLMEYEN SAHNE METNİ: "${previousLine}" — Aynı cümleyi kopyalamadan daha anlaşılır, akıcı ve etkili bir ifade kur; ancak videonun ana konusundan ve diğer sahnelerdeki mantık zincirinden ASLA kopma.`
           : '',
         'ÜSLUP VE TUTUCULUK KURALLARI:',
         TURKISH_LONG_VOWEL_PROMPT_RULE,
@@ -1362,7 +1382,7 @@ async function startServer() {
           ? '- 10–14 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle veya dolambaçlı uzun tek cümle yazma).'
           : '- 11–15 KELİME olsun; EN FAZLA 2 kısa, keskin, nefes alan cümle kur (asla 3 cümle veya dolambaçlı uzun tek cümle yazma).',
         '- SIFIR DOLGU & SIFIR KLİŞE: "Aslında", "çünkü çoğu zaman", "unutma ki", "bize hep ... öğretildi", "hiç düşündün mü", "hayatta bazen", "kendini sev", "güçlü ol", "her şey geçer", "... demektir" gibi dolgu ve kişisel gelişim klişeleri KESİNLİKLE YASAK.',
-        '- SOMUT AYNA: Soyut vaaz verme; izleyicinin ("sen") gizli bir alışkanlığına, çelişkisine veya sessiz acısına doğrudan dokun.',
+        '- SOMUT AYNA: Soyut vaaz verme; izleyicinin ("sen") gerçek hayatındaki somut bir alışkanlığına, çelişkisine veya sessiz acısına anlaşılır biçimde dokun.',
         '- "title": Konuya ve yeni sahneye özgü 2–4 kelimelik edebi başlık (teknik etiket YAZMA).',
         '- "carouselHeadline": 2–4 kelimelik keskin kart başlığı; "carouselSummary": 8–15 kelimelik, dış sesin kopyası olmayan tek nefeslik vurucu kart cümlesi.',
       ]
@@ -1393,7 +1413,7 @@ async function startServer() {
             ],
           },
         },
-        useThinkingLow: true,
+        thinkingLevel: 'medium',
         fallbackAttempts: 3,
       });
 
@@ -1480,6 +1500,10 @@ async function startServer() {
             ? 'Dil: Tüm caption ve voiceover alanlarını doğal TÜRKÇE yaz; AYRICA captionSecondary alanına caption cümlesinin kısa İNGİLİZCE çevirisini yaz.'
             : 'Dil: Tüm caption ve voiceover alanlarını doğal, çarpıcı TÜRKÇE yaz. captionSecondary alanını "" bırak.';
 
+      const scene2Text = String(
+        scenes[1]?.voiceover || scenes[1]?.caption || '',
+      ).trim();
+
       const promptText = [
         'Sen "Zamansız\'ı (@zamansiz.i)" kanalı tarzında yüksek izlenmeli dikey (Reels/Shorts) felsefe ve psikoloji videoları için 0.0 saniye soğuk açılış kancası (Direct Hook) uzmanısın.',
         `Video Konusu: "${topic || 'Kişisel Farkındalık'}"`,
@@ -1487,11 +1511,12 @@ async function startServer() {
         'Mevcut Senaryo Sahneleri:',
         scriptDigest,
         languageInstruction,
+        NARRATIVE_COHERENCE_RULES,
         DIRECT_HOOK_OPENING_RULES,
-        'Görev: Yukarıdaki konu ve özellikle Sahne 2-5 akışıyla doğrudan bağlantılı, parmağı ilk saniyede ekranda donduran 3 adet Sahne-1 giriş kancası (hook) üret:',
-        buildAllHookOptionsInstructions(),
+        'Görev: Yukarıdaki konu ve özellikle Sahne 2-5 akışıyla %100 mantıklı ve doğrudan bağlantılı, parmağı ilk saniyede ekranda donduran 3 adet Sahne-1 giriş kancası (hook) üret:',
+        buildAllHookOptionsInstructions(scene2Text),
         'Kurallar:',
-        '- Her hookOption doğrudan Sahne 2 metnine yüksek gerilimle akmalı; konuyla ilgisiz genel klişeler veya "aslında / bize hep / hiç düşündün mü / hayatta bazen" gibi yavaş dolgu girişleri KESİNLİKLE YASAK.',
+        '- Her hookOption doğrudan Sahne 2 metnine yüksek gerilim ve kusursuz mantıkla akmalı; Sahne 1 + Sahne 2 birlikte sesli okunduğunda tek bir doğal akış gibi duyulmalı. Konuyla ilgisiz genel klişeler veya "aslında / bize hep / hiç düşündün mü / hayatta bazen" gibi yavaş dolgu girişleri KESİNLİKLE YASAK.',
         TURKISH_LONG_VOWEL_PROMPT_RULE,
         '- ÇOK ÖNEMLİ: "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Uzunluk 10–14 kelime (1–2 kısa, keskin cümle) olsun; ilk 3–6 kelime akışı anında durdursun, gereksiz tek kelime bile içermesin.',
       ].join('\n');
@@ -1522,7 +1547,7 @@ async function startServer() {
       const response = await generateTextWithFallback(ai, {
         contents: promptText,
         config: schemaConfig,
-        useThinkingLow: true,
+        thinkingLevel: 'medium',
         fallbackAttempts: 2,
       });
 
@@ -1879,10 +1904,11 @@ async function startServer() {
         : pronouncedText,
     );
     const whisperRate = adjustRateForFinalWhisper(profile.rate);
+    const targetVoiceLocale = resolveTtsLanguageCode(language);
     const clipHash = crypto
       .createHash('sha256')
       .update(
-        `neural-v16|${language}|${profile.voice}|${profile.rate}|${whisperRate}|${isFinalPunch ? 'lpc-real-whisper' : 'std'}|${pronouncedText}`,
+        `neural-v17|${targetVoiceLocale}|${language}|${profile.voice}|${profile.rate}|${whisperRate}|${isFinalPunch ? 'lpc-real-whisper' : 'std'}|${pronouncedText}`,
       )
       .digest('hex');
     const diskCachePath = path.join(DISK_CACHE_DIR, `${clipHash}.json`);
@@ -1915,7 +1941,11 @@ async function startServer() {
       ): Promise<Buffer> => {
         const tts = new MsEdgeTTS();
         try {
-          await tts.setMetadata(voiceShortName, outputFormat);
+          // Explicitly lock SSML xml:lang to tr-TR / en-US so multilingual voices
+          // (e.g. Giuseppe) do not misread Turkish words like "Her" as English "hör"
+          await tts.setMetadata(voiceShortName, outputFormat, {
+            voiceLocale: targetVoiceLocale,
+          });
           const {audioStream} = tts.toStream(
             safeSegmentText,
             useRate ? {rate: useRate} : {},
@@ -2146,24 +2176,47 @@ async function startServer() {
     text: string,
     voiceId: string,
     language: SpeechLanguage,
+    context?: {previousText?: string; nextText?: string},
   ): Promise<{audioBase64: string; mimeType: string}> {
-    const r = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
-      {
-        method: 'POST',
-        headers: {
-          'xi-api-key': getElevenLabsKey(),
-          'Content-Type': 'application/json',
-          Accept: 'audio/mpeg',
+    const baseBody: Record<string, unknown> = {
+      text,
+      model_id: ELEVENLABS_MODEL_ID,
+      // No forced language_code: forcing it introduced a strong foreign accent;
+      // instead supply neighboring Turkish context via previous_text/next_text so
+      // opening words like "Her" are immediately anchored to Turkish phonetics.
+      voice_settings: ELEVENLABS_VOICE_SETTINGS,
+    };
+    const withContextBody: Record<string, unknown> = {...baseBody};
+    if (context?.previousText?.trim()) {
+      withContextBody.previous_text = context.previousText.trim();
+    }
+    if (context?.nextText?.trim()) {
+      withContextBody.next_text = context.nextText.trim();
+    }
+
+    const sendRequest = (payload: Record<string, unknown>) =>
+      fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
+        {
+          method: 'POST',
+          headers: {
+            'xi-api-key': getElevenLabsKey(),
+            'Content-Type': 'application/json',
+            Accept: 'audio/mpeg',
+          },
+          body: JSON.stringify(payload),
         },
-        body: JSON.stringify({
-          text,
-          model_id: ELEVENLABS_MODEL_ID,
-          // No language_code: the model detects Turkish itself (forcing it came with the accent)
-          voice_settings: ELEVENLABS_VOICE_SETTINGS,
-        }),
-      },
-    );
+      );
+
+    let r = await sendRequest(withContextBody);
+    // If the model rejects optional previous_text/next_text fields with 400/422, retry cleanly without them
+    if (
+      !r.ok &&
+      (r.status === 400 || r.status === 422) &&
+      (withContextBody.previous_text || withContextBody.next_text)
+    ) {
+      r = await sendRequest(baseBody);
+    }
     if (!r.ok) {
       const err = new Error(describeElevenLabsError(r.status, await r.text())) as Error & {status?: number};
       err.status = r.status;
@@ -2258,9 +2311,13 @@ async function startServer() {
         body.stylePrompt?.trim() ||
         'Speak in natural, warm, heartfelt Turkish like a close friend telling a quiet story late at night — relaxed human rhythm, genuine emotion, and unhurried natural pauses.';
       const combinedRawText = validScenes.map((s) => s.text).join(' ');
-      const stylePrompt = containsForeignPronunciationTerm(combinedRawText)
-        ? `${baseStylePrompt} ${buildPronunciationStyleHint(speechLanguage)}`
-        : baseStylePrompt;
+      const turkishPhoneticsHint = buildTurkishPhoneticsStyleHint(speechLanguage);
+      const foreignTermHint = containsForeignPronunciationTerm(combinedRawText)
+        ? buildPronunciationStyleHint(speechLanguage)
+        : '';
+      const stylePrompt = [baseStylePrompt, turkishPhoneticsHint, foreignTermHint]
+        .filter(Boolean)
+        .join(' ');
       const finalWhisperStylePrompt = buildFinalWhisperStylePrompt(
         stylePrompt,
         speechLanguage,
@@ -2284,12 +2341,15 @@ async function startServer() {
         stylePrompt: baseStylePrompt,
       });
 
+      const targetLanguageCode = resolveTtsLanguageCode(speechLanguage);
+
       const cacheKey = JSON.stringify({
-        v: 8,
+        v: 9,
         voiceEngineMode,
         voiceName,
         presetId: body.presetId ?? '',
         language: speechLanguage,
+        targetLanguageCode,
         stylePrompt,
         whisperFinalScene,
         scenes: spokenScenes,
@@ -2305,7 +2365,7 @@ async function startServer() {
           return;
         }
         const elVoice = resolveElevenLabsVoice(body.presetId);
-        const elScenes = spokenScenes.map((s) => {
+        const elScenes = spokenScenes.map((s, idx) => {
           const split = s.isFinalPunch
             ? splitFinalWhisperClause(s.text, speechLanguage)
             : null;
@@ -2315,17 +2375,25 @@ async function startServer() {
               ? {leadText: split.leadText, whisperText: split.whisperText}
               : null,
           );
+          const previousText =
+            idx > 0
+              ? spokenScenes[idx - 1].text
+              : speechLanguage !== 'en' && !body.isSamplePreview
+                ? 'Şimdi Türkçe olarak sakin ve doğal bir hikâye anlatıyorum.'
+                : undefined;
+          const nextText =
+            idx < spokenScenes.length - 1 ? spokenScenes[idx + 1].text : undefined;
           const hash = crypto
             .createHash('sha256')
             .update(
-              `eleven-v3|${ELEVENLABS_MODEL_ID}|${ELEVENLABS_VOICE_SETTINGS.stability}|${elVoice.voiceId}|${resolveElevenLabsLanguageCode(speechLanguage)}|${requestText}`,
+              `eleven-v4-ctx|${ELEVENLABS_MODEL_ID}|${ELEVENLABS_VOICE_SETTINGS.stability}|${elVoice.voiceId}|${resolveElevenLabsLanguageCode(speechLanguage)}|${requestText}|${previousText ?? ''}|${nextText ?? ''}`,
             )
             .digest('hex');
           const cachePath = path.join(
             body.isSamplePreview ? VOICE_SAMPLE_DIR : DISK_CACHE_DIR,
             `eleven-${hash}.mp3`,
           );
-          return {id: s.id, requestText, cachePath};
+          return {id: s.id, requestText, previousText, nextText, cachePath};
         });
         const forceRefresh = Boolean(body.forceRefresh) && !body.cacheOnly;
         const missing = forceRefresh
@@ -2338,7 +2406,12 @@ async function startServer() {
         try {
           // One at a time: the free plan allows only a couple of parallel requests
           for (const s of missing) {
-            const clip = await synthesizeElevenLabsClip(s.requestText, elVoice.voiceId, speechLanguage);
+            const clip = await synthesizeElevenLabsClip(
+              s.requestText,
+              elVoice.voiceId,
+              speechLanguage,
+              {previousText: s.previousText, nextText: s.nextText},
+            );
             try {
               fs.mkdirSync(path.dirname(s.cachePath), {recursive: true});
               fs.writeFileSync(s.cachePath, Buffer.from(clip.audioBase64, 'base64'));
@@ -2421,7 +2494,7 @@ async function startServer() {
         const clipHash = crypto
           .createHash('sha256')
           .update(
-            `gemini-v8|${isFinalPunch ? '31-whisper-tag' : 'std'}|${speechLanguage}|${voiceName}|${text}`,
+            `gemini-v9|${targetLanguageCode}|${isFinalPunch ? '31-whisper-tag' : 'std'}|${speechLanguage}|${voiceName}|${text}`,
           )
           .digest('hex');
         return path.join(
@@ -2528,7 +2601,8 @@ async function startServer() {
           style: string,
           whisperSplit?: {leadText: string; whisperText: string} | null,
         ) => {
-          let ttsResponse;
+          let resolvedAudioBase64: string | null = null;
+          let resolvedAudioMime = 'audio/wav';
           let lastModelError: unknown = null;
 
           for (const model of candidateModels) {
@@ -2536,6 +2610,7 @@ async function startServer() {
               continue;
             }
             const isGemini31Tts = model.startsWith('gemini-3.1-');
+            const isGemini38Tts = model.startsWith('gemini-3.8-');
             const isGemini25Tts = model.startsWith('gemini-2.5-');
             const effectiveVoiceName =
               isGemini31Tts || isGemini25Tts
@@ -2543,8 +2618,9 @@ async function startServer() {
                 : mapVoiceForGemini38(voiceName);
 
             // Gemini 3.1 Flash TTS works best with PURE native spoken text (zero English
-            // instruction wrappers that can bleed an English accent or return empty audio!)
-            // and natively supports inline `[whispering]` tags right inside the sentence.
+            // instruction wrappers that can bleed an English accent or return empty audio!),
+            // locked to `languageCode: 'tr-TR'` via speechConfig, and natively supports inline
+            // `[whispering]` tags right inside the sentence.
             const gemini31Transcript =
               whisperSplit && whisperSplit.whisperText
                 ? whisperSplit.leadText
@@ -2552,15 +2628,59 @@ async function startServer() {
                   : `[whispering] ${whisperSplit.whisperText}`
                 : textPayload;
 
-            const contentsPayload = isGemini31Tts
-              ? [
-                  {
-                    role: 'user',
-                    parts: [{text: gemini31Transcript}],
-                  },
-                ]
-              : isGemini25Tts
+            try {
+              if (isGemini38Tts) {
+                const interaction = await withRetry(
+                  () =>
+                    ttsAi.interactions.create({
+                      model,
+                      input: [
+                        {
+                          type: 'text',
+                          text: textPayload,
+                          annotations: [
+                            {
+                              type: 'speech_metadata',
+                              style,
+                            },
+                          ],
+                        },
+                      ],
+                      response_format: {type: 'audio'},
+                      generation_config: {
+                        speech_config: [
+                          {
+                            language: targetLanguageCode,
+                            voice: effectiveVoiceName,
+                          },
+                        ],
+                      },
+                      store: false,
+                    } as never),
+                  2,
+                  4500,
+                );
+                const audioOut = interaction.output_audio;
+                if (!audioOut?.data) {
+                  throw new Error(`${model} boş ses döndürdü.`);
+                }
+                resolvedAudioBase64 = audioOut.data;
+                resolvedAudioMime = audioOut.mime_type || 'audio/wav';
+                usedGeminiModelName = model;
+                persistTtsQuotaState(
+                  applyGeminiTtsSuccessToState(ttsQuotaState, model),
+                );
+                break;
+              }
+
+              const contentsPayload = isGemini31Tts
                 ? [
+                    {
+                      role: 'user',
+                      parts: [{text: gemini31Transcript}],
+                    },
+                  ]
+                : [
                     {
                       role: 'user',
                       parts: [
@@ -2574,48 +2694,62 @@ async function startServer() {
                         },
                       ],
                     },
-                  ]
-                : [
-                    {
-                      role: 'user',
-                      parts: [
-                        {
-                          text: textPayload,
-                          speechMetadata: {
-                            style,
-                          },
-                        },
-                      ],
-                    },
                   ];
 
-            try {
-              ttsResponse = await withRetry(
-                () =>
-                  ttsAi.models.generateContent({
-                    model,
-                    contents: contentsPayload,
-                    config: {
-                      responseModalities: ['AUDIO'],
-                      speechConfig: {
-                        voiceConfig: {
-                          prebuiltVoiceConfig: {
-                            voiceName: effectiveVoiceName,
-                          },
+              const invokeGenerateContent = (includeLanguageCode: boolean) =>
+                ttsAi.models.generateContent({
+                  model,
+                  contents: contentsPayload,
+                  config: {
+                    responseModalities: ['AUDIO'],
+                    speechConfig: {
+                      ...(includeLanguageCode
+                        ? {languageCode: targetLanguageCode}
+                        : {}),
+                      voiceConfig: {
+                        prebuiltVoiceConfig: {
+                          voiceName: effectiveVoiceName,
                         },
                       },
                     },
-                  }),
-                2,
-                isGemini31Tts ? 10_000 : 4500,
-              );
-              const candidateAudio =
+                  },
+                });
+
+              let ttsResponse;
+              try {
+                ttsResponse = await withRetry(
+                  () => invokeGenerateContent(true),
+                  2,
+                  isGemini31Tts ? 10_000 : 4500,
+                );
+              } catch (langErr) {
+                const langMsg = getErrorMessage(langErr).toLowerCase();
+                if (
+                  langMsg.includes('language') &&
+                  (langMsg.includes('invalid') ||
+                    langMsg.includes('unsupported') ||
+                    langMsg.includes('400'))
+                ) {
+                  ttsResponse = await withRetry(
+                    () => invokeGenerateContent(false),
+                    2,
+                    isGemini31Tts ? 10_000 : 4500,
+                  );
+                } else {
+                  throw langErr;
+                }
+              }
+
+              const audioPart =
                 ttsResponse.candidates?.[0]?.content?.parts?.find((part) =>
                   Boolean(part.inlineData?.data),
-                )?.inlineData?.data;
+                );
+              const candidateAudio = audioPart?.inlineData?.data;
               if (!candidateAudio) {
                 throw new Error(`${model} boş ses döndürdü.`);
               }
+              resolvedAudioBase64 = candidateAudio;
+              resolvedAudioMime = audioPart?.inlineData?.mimeType || 'audio/wav';
               usedGeminiModelName = model;
               persistTtsQuotaState(
                 applyGeminiTtsSuccessToState(ttsQuotaState, model),
@@ -2641,7 +2775,7 @@ async function startServer() {
             }
           }
 
-          if (!ttsResponse) {
+          if (!resolvedAudioBase64) {
             throw (
               lastModelError ??
               new Error(
@@ -2650,18 +2784,10 @@ async function startServer() {
             );
           }
 
-          const audioPart = ttsResponse.candidates?.[0]?.content?.parts?.find(
-            (part) => Boolean(part.inlineData?.data),
-          );
-          const rawAudioBase64 = audioPart?.inlineData?.data;
-          if (!rawAudioBase64) {
-            throw new Error('Gemini ses verisi boş döndü.');
-          }
-          const rawMime = audioPart?.inlineData?.mimeType || 'audio/wav';
           // Wrap raw L16 PCM from gemini-2.5-flash-preview-tts into standard RIFF WAV
           const wavBuffer = ensureWavBuffer(
-            Buffer.from(rawAudioBase64, 'base64'),
-            rawMime,
+            Buffer.from(resolvedAudioBase64, 'base64'),
+            resolvedAudioMime,
           );
           return {
             audioBase64: wavBuffer.toString('base64'),

@@ -4,50 +4,58 @@ export type ScriptHookStyle = 'question' | 'philosopher_quote' | 'confrontation'
  * Cache version for `/api/generate-script`.
  * Bump whenever the prompt strategy changes so stale cached scripts are bypassed.
  */
-export const SCRIPT_PROMPT_VERSION = 11;
+export const SCRIPT_PROMPT_VERSION = 12;
+
+export const NARRATIVE_COHERENCE_RULES = [
+  'KONU BÜTÜNLÜĞÜ, MANTIK ZİNCİRİ VE DOĞAL TÜRKÇE KURALI (EN YÜKSEK ÖNCELİK):',
+  '- TEK ÇEKİRDEK FİKİR: 5 sahne, birbirinden kopuk 5 özlü söz veya alakasız aforizma kartı DEĞİLDİR. Baştan sona TEK bir insanın tek bir konuyu mantıklı, akıcı ve derin biçimde anlattığı 5 parçalı tek bir bütün konuşma yaz.',
+  '- NEDEN-SONUÇ BAĞI (1 → 2 → 3 → 4 → 5): Her sahne, bir önceki sahnenin bıraktığı cümleyi ve düşünceyi doğrudan devam ettirmek zorundadır. Sahne 2, Sahne 1\'in açtığı konudan bambaşka bir konuya veya ilgisiz yeni bir benzetmeye ASLA atlayamaz. 5 sahne art arda sesli okunduğunda tek bir kusursuz paragraf gibi akmalıdır.',
+  '- ANLAŞILIR VE MANTIKLI TÜRKÇE (ZORLAMA METAFOR YASAĞI): Her cümle ilk dinleyişte sade, mantıklı ve gerçek hayatta karşılığı olan bir anlam vermelidir. Anlamsız edebiyat parçalaması, kopuk sürreal benzetmeler, bozuk neden-sonuç ilişkisi, devrik/yapay söz dizimi ve sadece "derin görünsün" diye yazılmış muğlak kelime yığınları KESİNLİKLE YASAKTIR.',
+  '- SESLENDİRMEYE UYGUN KONUŞMA DİLİ: Metin gözle okumak için değil, kulakla dinlemek için yazılır. Kısa, nefes alan, vurgusu açık ve telaffuzu pürüzsüz doğal Türkçe cümleler kur; konu özellikle bir düşünür/kavram adı içermiyorsa gereksiz yabancı/İngilizce kelimeler kullanma.',
+].join('\n');
 
 export const DIRECT_HOOK_OPENING_RULES = [
   'DİREKT KANCAYLA AÇILIŞ KURALI (0.0 SANİYE — İNTRO YOK):',
-  '- Video artık intro veya kapak beklemeden DOĞRUDAN Sahne 1\'in ilk kelimesiyle başlıyor. İlk 3–6 kelime izleyicinin parmağını ekranda donduracak kadar çarpıcı, alışılmadık ve can alıcı olmak zorundadır.',
+  '- Video intro veya kapak beklemeden DOĞRUDAN Sahne 1\'in ilk kelimesiyle başlıyor. İlk 3–6 kelime izleyicinin parmağını ekranda durduracak kadar çarpıcı, net ve konunun tam kalbine giren bir cümle olmalıdır.',
   '- Isınma cümlesi, genel giriş, "Hiç düşündün mü...", "Hayatta bazen...", "Birçok insan...", "Bize hep ... öğretildi" gibi yavaş ve klişe açılışlar KESİNLİKLE YASAKTIR.',
-  '- Sahne 1 yalnızca dikkat çekmekle kalmasın; izleyicinin zihninde açık bir gerilim veya merak boşluğu bıraksın ki Sahne 2\'yi duymadan videoyu geçemesin.',
+  '- Sahne 1 yalnızca şaşırtmak için kopuk bir cümle kurmasın; konunun asıl gerilimini sade ve keskin biçimde açsın ki Sahne 2 bu cümleyi doğal biçimde devam ettirebilsin.',
 ].join('\n');
 
 export const RETENTION_ESCALATION_RULES = [
-  'SAHNE 2–5 İZLENME TUTUCULUK VE ETKİ ZİNCİRİ (ORTADA DÜŞÜŞ YOK):',
-  '- Sahne 1 ne kadar can alıcıysa Sahne 2, 3, 4 ve 5 de AYNI duygusal gerilim ve vuruculuk seviyesinde olmak zorundadır. Hiçbir sahne "açıklama, özet veya geçiş dolgusu" gibi sönükleşemez.',
-  '- HER SAHNE KENDİ İÇİNDE MİNİ BİR KANCA TAŞISIN: Her cümle önceki sahnenin açtığı yarayı veya merakı bir adım derine taşısın ve bir sonraki sahneyi zorunlu kılsın (Sahne 1 → 2 → 3 → 4 → 5 kesintisiz tırmanış).',
-  '- SOYUT VAAZ DEĞİL, SOMUT İNSAN ANI: Kavramı dışarıdan anlatma; izleyicinin günlük hayatında sessizce yaşadığı somut bir ana, keskin bir zıtlığa veya kendine itiraf edemediği bir duyguya doğrudan ayna tut ("sen").',
+  'SAHNE 2–5 İZLENME TUTUCULUK VE KESİNTİSİZ TIRMANIŞ (ORTADA DÜŞÜŞ YOK):',
+  '- Sahne 1 ne kadar net ve etkiliyse Sahne 2, 3, 4 ve 5 de AYNI duygusal yoğunluk ve berraklık seviyesinde ilerlemelidir. Hiçbir sahne boş geçiş dolgusu gibi sönükleşmesin, ama vurucu olmak uğruna mantık ve konu bağını da ASLA koparmasın.',
+  '- HER SAHNE BİR ÖNCEKİNDEN DOĞUP BİR SONRAKİNE AKSIN: Her cümle önceki sahnenin açtığı soruyu, gerilimi veya duyguyu bir adım derine taşısın ve sonraki sahneyi mantıksal olarak hazırlasın (Sahne 1 → 2 → 3 → 4 → 5 kesintisiz tırmanış).',
+  '- SOYUT VAAZ DEĞİL, SOMUT İNSAN GERÇEĞİ: Kavramı dışarıdan anlatma; izleyicinin günlük hayatında gerçekten yaşadığı somut bir duruma, anlaşılır bir çelişkiye veya kendine itiraf edemediği bir duyguya doğrudan ayna tut ("sen").',
   '- KLİŞE VE DOLGU YASAĞI: "Aslında", "çünkü çoğu zaman", "unutma ki", "demektir", "bir şeydir", "hayatında", "kendini sev", "güçlü ol", "her şey geçer", "bir gün anlayacaksın" gibi ucuz kişisel gelişim klişelerini ve dolgu ifadelerini ASLA kullanma.',
   '- DRAMATİK TIRMANIŞ MİMARİSİ:',
-  '  • Sahne 1 (0–3 sn · Soğuk Açılış Kancası): İlk 3–6 kelimede parmağı durduran sarsıcı açılış; çıplak bir çelişki, gizli bir gerçek veya kaçınılmaz bir soru ile merak döngüsünü açar.',
-  '  • Sahne 2 (Gerilimi Derinleştir · Gizli Bedel): Sahne 1\'i yumuşatıp açıklama; tam tersine gerilimi büyüt. İzleyicinin bugün fark etmeden ödediği sessiz bedeli veya tekrar ettiği görünmez alışkanlığı somut bir darbeyle göster.',
-  '  • Sahne 3 (Maskeyi Düşür · Kırılma Zirvesi): Senaryonun en keskin yüzleşme noktası. Kendine söylenen bahaneyi veya illüzyonu tek hamlede soy; izleyicide "tam beni anlatıyor" hissi uyandır.',
-  '  • Sahne 4 (Çerçeveyi Kır · Sessiz Dönüşüm): Beklenmedik, sade ve akılda kalıcı bir perspektif kırılması yarat; vaaz vermeden izleyicinin zihninde sessiz bir şimşek çaktır.',
-  '  • Sahne 5 (Fısıldanan Final Darbesi · Kaydetme & Tekrar İzleme Etkisi): Toplam 10–14 kelime. Sıradan özet veya teselli YASAK. İlk kısım 6–10 kelimelik sakin, cerrahi bir kurulum olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında nefesi kesen, kaydetmeye değer ve Sahne 1\'e duygusal yankı yapan unutulmaz bir darbe gibi bitsin.',
+  '  • Sahne 1 (0–3 sn · Soğuk Açılış Kancası): İlk 3–6 kelimede parmağı durduran, konunun tam merkezine giren net ve sarsıcı açılış.',
+  '  • Sahne 2 (Gerilimi Derinleştir · Gizli Bedel): Sahne 1\'in açtığı aynı konuyu doğrudan devam ettir; izleyicinin bu yüzden her gün fark etmeden ödediği somut bedeli veya sessiz alışkanlığı net biçimde göster.',
+  '  • Sahne 3 (Maskeyi Düşür · Kırılma Zirvesi): Aynı meselenin en keskin yüzleşme noktası. Kendine söylenen bahaneyi veya gerçek nedeni tek hamlede ortaya koy; izleyicide "tam beni anlatıyor" hissi uyandır.',
+  '  • Sahne 4 (Çerçeveyi Kır · Sessiz Dönüşüm): Aynı konuya sade, mantıklı ama beklenmedik bir bakış açısı getir; vaaz vermeden izleyicinin zihninde berrak bir farkındalık yarat.',
+  '  • Sahne 5 (Fısıldanan Final Darbesi · Kaydetme & Tekrar İzleme Etkisi): Toplam 10–14 kelime. Sıradan özet veya teselli YASAK. İlk kısım 6–10 kelimelik sakin ve net bir kurulum olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında Sahne 1\'in açtığı düğümü mantıklı ve unutulmaz biçimde çözen bir darbe gibi bitsin.',
 ].join('\n');
 
 export function buildHookStyleInstruction(hookStyle: ScriptHookStyle): string {
   if (hookStyle === 'philosopher_quote') {
     return [
       'SAHNE 1 GİRİŞ KANCASI (ÜNLÜ FİLOZOF ALINTISI — DİREKT VURUŞ):',
-      '- "Ünlü filozof ... şöyle demiştir" gibi akademik veya yavaş girizgâhlar YASAK. Doğrudan vurucu bir alıntının özüyle (Seneca, Marcus Aurelius, Nietzsche, Camus, Schopenhauer, Epiktetos, Jung, Mevlana, Dostoyevski vb.) 0. saniyede gir ve konunun bugünkü yarasına bıçak gibi bağla.',
-      '- Alıntı ile Sahne 2 arasında sıfır kopukluk olsun; izleyici ikinci cümleyi duymadan duramasın.',
+      '- "Ünlü filozof ... şöyle demiştir" gibi akademik veya yavaş girizgâhlar YASAK. Doğrudan konuyla birebir örtüşen gerçek bir filozof/düşünür sözünün özüyle (Seneca, Marcus Aurelius, Nietzsche, Camus, Schopenhauer, Epiktetos, Jung, Mevlana, Dostoyevski vb.) 0. saniyede gir ve bugünün somut gerçeğine bağla.',
+      '- Alıntı ile Sahne 2 arasında sıfır mantık kopukluğu olsun; Sahne 2 bu alıntıyı doğrudan açıp devam ettirsin.',
     ].join('\n');
   }
 
   if (hookStyle === 'confrontation') {
     return [
       'SAHNE 1 GİRİŞ KANCASI (SERT AMA EMPATİK YÜZLEŞME — DİREKT VURUŞ):',
-      '- İlk nefeste izleyicinin kendine bile itiraf edemediği sessiz bir savunmayı veya çelişkiyi çıplak, yargılamayan ama göğse oturan tek bir vuruşla açığa çıkar.',
-      '- Klişe azarlama veya üstten konuşma olmasın; "bunu tam benim için söylemiş" dedirten keskin bir ayna kur ve Sahne 2\'ye gerilimle bağla.',
+      '- İlk nefeste izleyicinin günlük hayatında yaşadığı ama kendine bile itiraf edemediği somut bir savunmayı veya çelişkiyi sade, anlaşılır ve göğse oturan tek bir vuruşla açığa çıkar.',
+      '- Klişe azarlama veya muğlak edebiyat olmasın; "bunu tam benim için söylemiş" dedirten net bir ayna kur ve Sahne 2\'ye doğrudan bağla.',
     ].join('\n');
   }
 
   return [
     'SAHNE 1 GİRİŞ KANCASI (CAN ALICI MERAK SORUSU — DİREKT VURUŞ):',
-    '- "Hiç düşündün mü..." gibi zayıf sorular YASAK. İlk 3–6 kelimede izleyicinin gizli bir hissini veya çelişkisini yakalayan, cevap vermeden geçemeyeceği kadar keskin ve kişisel bir soruyla açıl.',
-    '- Soru zihinde açık bir gerilim bıraksın ve Sahne 2 bu gerilimi daha da derinleştirerek devam etsin.',
+    '- "Hiç düşündün mü..." gibi zayıf sorular YASAK. İlk 3–6 kelimede izleyicinin gerçek bir hissini veya çelişkisini yakalayan, sade ama cevabını duymadan geçemeyeceği keskin bir soruyla açıl.',
+    '- Soru zihinde açık ve anlaşılır bir merak bıraksın; Sahne 2 bu sorunun doğrudan devamı olsun.',
   ].join('\n');
 }
 
@@ -60,33 +68,78 @@ export function buildSceneRoleRule(
       'SAHNE 1 ROLÜ (0.0 SANİYE DİREKT SOĞUK AÇILIŞ KANCASI):',
       '- Video intro olmadan doğrudan bu sahnenin ilk kelimesiyle açılır. İlk 3–6 kelime parmağı ekranda dondurmalı; ısınma veya genel giriş YASAK.',
       hookStyle === 'philosopher_quote'
-        ? '- Akademik girizgâh olmadan, konuyla ve Sahne 2 ile birebir örtüşen keskin bir filozof/düşünür alıntısıyla doğrudan vur ve açık bir gerilimle Sahne 2\'ye bağla.'
+        ? '- Akademik girizgâh olmadan, konuyla ve Sahne 2 ile birebir örtüşen keskin bir filozof/düşünür alıntısıyla doğrudan vur ve mantıklı bir köprüyle Sahne 2\'ye bağla.'
         : hookStyle === 'confrontation'
-          ? '- İzleyicinin kendine sakladığı sessiz bir gerçeği veya çelişkiyi ilk nefeste açığa çıkaran, yargılamayan ama sarsıcı bir yüzleşme cümlesiyle açıl ve Sahne 2\'ye gerilimle bağla.'
-          : '- "Hiç düşündün mü" gibi klişeler olmadan, izleyicinin gizli bir duygusuna doğrudan dokunan ve cevabını duymadan geçemeyeceği keskin bir soruyla açıl.',
-      '- Uzunluk: 10–14 kelime, 1–2 keskin cümle.',
+          ? '- İzleyicinin kendine sakladığı somut bir gerçeği veya çelişkiyi ilk nefeste açığa çıkaran, anlaşılır ama sarsıcı bir yüzleşme cümlesiyle açıl ve Sahne 2\'ye doğrudan bağla.'
+          : '- "Hiç düşündün mü" gibi klişeler olmadan, izleyicinin gerçek bir duygusuna doğrudan dokunan ve Sahne 2\'nin cevaplayacağı keskin bir soruyla açıl.',
+      '- Uzunluk: 10–14 kelime, 1–2 kısa ve net cümle.',
     ].join('\n');
   }
 
   if (sceneIndex === 1) {
-    return 'SAHNE 2 ROLÜ (GERİLİMİ BÜYÜT · GİZLİ BEDEL): Sahne 1\'in etkisini düşüren pasif bir açıklama YAZMA. Tam tersine kancanın açtığı gerilimi bir kademe daha keskinleştir; izleyicinin her gün fark etmeden ödediği sessiz bedeli somut bir imge veya keskin bir zıtlıkla yüzüne tut ve Sahne 3\'e baskı kurarak bağla.';
+    return 'SAHNE 2 ROLÜ (GERİLİMİ BÜYÜT · GİZLİ BEDEL): Sahne 1\'in açtığı konuyu ve cümle akışını doğrudan devam ettir; pasif bir açıklama YAZMA, konu dışına da çıkma. Sahne 1\'deki durumun izleyicinin hayatında yarattığı somut bedeli veya sessiz alışkanlığı net biçimde göster ve Sahne 3\'e doğal bir geçiş kur.';
   }
 
   if (sceneIndex === 2) {
-    return 'SAHNE 3 ROLÜ (MASKEYİ DÜŞÜR · KIRILMA ZİRVESİ): Videonun duygusal zirvesini yaz. İzleyicinin kendine söylediği bahaneyi veya illüzyonu tek vuruşta soy; dolgusuz, çıplak ve "tam beni anlatıyor" dedirten bir kırılma anı kur.';
+    return 'SAHNE 3 ROLÜ (MASKEYİ DÜŞÜR · KIRILMA ZİRVESİ): Sahne 2\'nin tam devamı olarak videonun en net yüzleşme zirvesini yaz. Aynı konudaki bahaneyi veya gizli gerçeği sade, anlaşılır ve "tam beni anlatıyor" dedirten bir kırılma cümlesiyle ortaya koy; Sahne 4\'e mantıklı bir zemin bırak.';
   }
 
   if (sceneIndex === 3) {
-    return 'SAHNE 4 ROLÜ (ÇERÇEVEYİ KIR · SESSİZ DÖNÜŞÜM): Finalden hemen önce bakış açısını beklenmedik biçimde tersine çeviren, akıl satmayan ama zihinde sessiz bir şimşek çaktıran keskin bir farkındalık eşiği kur. Sahne 5\'in darbesine nefes tutturacak gerilimle zemin hazırla.';
+    return 'SAHNE 4 ROLÜ (ÇERÇEVEYİ KIR · SESSİZ DÖNÜŞÜM): Sahne 3\'ün yüzleşmesinden doğal olarak doğan, aynı konuya berrak ve beklenmedik bir bakış açısı kazandıran farkındalık eşiğini yaz. Yeni bir konu veya kopuk metafor açma; Sahne 5\'in final cümlesine pürüzsüz zemin hazırla.';
   }
 
-  return 'SAHNE 5 ROLÜ (FISILDANAN FİNAL DARBESİ · KAYDETME & DÖNGÜ ETKİSİ): Toplam 10–14 kelime olsun. Sıradan özet veya ucuz teselli YASAK. İlk kısım 6–10 kelimelik sakin ve cerrahi bir kurulum olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında nefesi kesen, kaydetmeye değer ve Sahne 1\'e duygusal yankı yapan unutulmaz bir darbe gibi bitsin.';
+  return 'SAHNE 5 ROLÜ (FISILDANAN FİNAL DARBESİ · KAYDETME & DÖNGÜ ETKİSİ): Toplam 10–14 kelime olsun. Sıradan özet veya ucuz teselli YASAK. Sahne 4\'ün doğrudan sonucu olarak ilk kısım 6–10 kelimelik sakin ve net bir kurulum olsun; ardından nokta (.) veya uzun tire (—) ile ayrılan 2–4 kelimelik SON KRİTİK İFADE alçak sesle fısıldandığında Sahne 1\'deki meseleyi akılda kalıcı biçimde kapatan bir darbe gibi bitsin.';
 }
 
-export function buildAllHookOptionsInstructions(): string {
+export function buildSceneRevisionContinuityRule(
+  sceneIndex: number,
+  scenes: Array<{title?: string; voiceover?: string; caption?: string}>,
+): string {
+  const prevScene = sceneIndex > 0 ? scenes[sceneIndex - 1] : null;
+  const nextScene =
+    sceneIndex >= 0 && sceneIndex < scenes.length - 1
+      ? scenes[sceneIndex + 1]
+      : null;
+
+  const prevText = prevScene
+    ? String(prevScene.voiceover ?? prevScene.caption ?? '').trim()
+    : '';
+  const nextText = nextScene
+    ? String(nextScene.voiceover ?? nextScene.caption ?? '').trim()
+    : '';
+
+  const lines: string[] = [
+    'REVİZE KONU BÜTÜNLÜĞÜ VE KÖPRÜ KURALI (KRİTİK):',
+    '- Bu sahneyi tek başına duran alakasız bir slogan gibi YAZMA; diğer sahnelerin arasına tam oturan, mantıksal bütünlüğü kusursuz bir parça olarak yaz.',
+  ];
+
+  if (prevText) {
+    lines.push(
+      `- ÖNCEKİ SAHNE (Sahne ${sceneIndex}): "${prevText}" → Yazacağın yeni Sahne ${sceneIndex + 1}, bu cümlenin doğrudan devamı olmak zorundadır (aynı özne, aynı mesele, kopmayan neden-sonuç).`,
+    );
+  }
+  if (nextText) {
+    lines.push(
+      `- SONRAKİ SAHNE (Sahne ${sceneIndex + 2}): "${nextText}" → Yazacağın yeni Sahne ${sceneIndex + 1}, bu sonraki cümleyi doğal ve mantıklı biçimde hazırlamak zorundadır.`,
+    );
+  }
+
+  lines.push(
+    '- KONTROL TESTİ: Önceki sahne + yeni yazdığın sahne + sonraki sahne art arda sesli okunduğunda TEK BİR PARAGRAF gibi akıcı, mantıklı ve çelişkisiz olmalıdır. Yeni bir konu açma, alakasız metafor uydurma.',
+  );
+
+  return lines.join('\n');
+}
+
+export function buildAllHookOptionsInstructions(scene2Text?: string): string {
+  const cleanScene2 = String(scene2Text ?? '').trim();
+  const scene2Bridge = cleanScene2
+    ? ` (DİKKAT: Sahne 2 metni "${cleanScene2}" — üreteceğin her 3 kanca da doğrudan bu Sahne 2 cümlesinin önüne konduğunda %100 mantıklı ve kesintisiz akmak zorundadır.)`
+    : '';
+
   return [
-    '1. style: "question" -> "Hiç düşündün mü" gibi yumuşak kalıplar olmadan; ilk 3–6 kelimede izleyicinin gizli bir hissini yakalayan, cevabını duymadan kaydıramayacağı can alıcı ve kişisel bir soru. Sahne 2\'ye gerilimle bağlansın.',
-    '2. style: "philosopher_quote" -> Akademik girizgâh olmadan; bu konuyla birebir örtüşen gerçek bir filozof/düşünür sözünün en keskin özü (Seneca, Camus, Schopenhauer, Marcus Aurelius, Jung, Nietzsche, Epiktetos, Mevlana, Dostoyevski vb.) + bugünün yarasına dokunan vurucu bağ. Sahne 2\'ye kusursuz aksın.',
-    '3. style: "confrontation" -> İlk nefeste izleyicinin kendine sakladığı sessiz bir illüzyonu veya çelişkiyi çıplak ama empatik biçimde açığa çıkaran, parmağı ekranda donduran sarsıcı yüzleşme cümlesi. Sahne 2\'ye kesintisiz aksın.',
+    `1. style: "question" -> "Hiç düşündün mü" gibi yumuşak kalıplar olmadan; ilk 3–6 kelimede izleyicinin gerçek bir hissini yakalayan, sade, anlaşılır ve cevabını duymadan kaydıramayacağı kişisel bir soru. Sahne 2'ye doğrudan ve mantıklı biçimde bağlansın.${scene2Bridge}`,
+    `2. style: "philosopher_quote" -> Akademik girizgâh olmadan; bu konuyla birebir örtüşen gerçek bir filozof/düşünür sözünün en keskin özü (Seneca, Camus, Schopenhauer, Marcus Aurelius, Jung, Nietzsche, Epiktetos, Mevlana, Dostoyevski vb.) + bugünün somut gerçeğine vurucu bağ. Sahne 2'ye kusursuz aksın.${scene2Bridge}`,
+    `3. style: "confrontation" -> İlk nefeste izleyicinin kendine sakladığı somut bir savunmayı veya çelişkiyi çıplak, anlaşılır ve empatik biçimde açığa çıkaran, parmağı ekranda donduran yüzleşme cümlesi. Sahne 2'ye kesintisiz aksın.${scene2Bridge}`,
   ].join('\n');
 }

@@ -2,15 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DIRECT_HOOK_OPENING_RULES,
+  NARRATIVE_COHERENCE_RULES,
   RETENTION_ESCALATION_RULES,
   SCRIPT_PROMPT_VERSION,
   buildAllHookOptionsInstructions,
   buildHookStyleInstruction,
+  buildSceneRevisionContinuityRule,
   buildSceneRoleRule,
 } from './scriptPromptRules.ts';
 
-test('SCRIPT_PROMPT_VERSION is bumped past v10 to invalidate legacy cached scripts', () => {
-  assert.ok(SCRIPT_PROMPT_VERSION >= 11);
+test('SCRIPT_PROMPT_VERSION is bumped past v11 to invalidate legacy cached scripts', () => {
+  assert.ok(SCRIPT_PROMPT_VERSION >= 12);
+});
+
+test('NARRATIVE_COHERENCE_RULES enforces single-thread logic, cause-effect flow, and natural spoken Turkish', () => {
+  assert.match(NARRATIVE_COHERENCE_RULES, /TEK ÇEKİRDEK FİKİR/);
+  assert.match(NARRATIVE_COHERENCE_RULES, /NEDEN-SONUÇ BAĞI/);
+  assert.match(NARRATIVE_COHERENCE_RULES, /ZORLAMA METAFOR YASAĞI/);
+  assert.match(NARRATIVE_COHERENCE_RULES, /SESLENDİRMEYE UYGUN/);
 });
 
 test('DIRECT_HOOK_OPENING_RULES enforces 0.0s cold-open impact and bans slow cliché openings', () => {
@@ -20,8 +29,9 @@ test('DIRECT_HOOK_OPENING_RULES enforces 0.0s cold-open impact and bans slow cli
   assert.match(DIRECT_HOOK_OPENING_RULES, /Sahne 2/);
 });
 
-test('RETENTION_ESCALATION_RULES keeps every scene (2–5) at high emotional voltage with no mid-video drop', () => {
+test('RETENTION_ESCALATION_RULES keeps every scene (2–5) engaging while preserving narrative continuity', () => {
   assert.match(RETENTION_ESCALATION_RULES, /ORTADA DÜŞÜŞ YOK/);
+  assert.match(RETENTION_ESCALATION_RULES, /BİR ÖNCEKİNDEN DOĞUP/);
   assert.match(RETENTION_ESCALATION_RULES, /Sahne 1/);
   assert.match(RETENTION_ESCALATION_RULES, /Sahne 2/);
   assert.match(RETENTION_ESCALATION_RULES, /Sahne 3/);
@@ -69,9 +79,30 @@ test('buildSceneRoleRule returns tailored high-tension instructions for all 5 sc
   assert.match(s5, /2–4 kelimelik/);
 });
 
-test('buildAllHookOptionsInstructions covers question, philosopher_quote, and confrontation', () => {
-  const instructions = buildAllHookOptionsInstructions();
+test('buildSceneRevisionContinuityRule anchors a revised middle scene to both neighbor scenes', () => {
+  const scenes = [
+    {voiceover: 'Sürekli güçlü görünmeye çalışmak seni içten içe tüketiyor.'},
+    {voiceover: 'Eski zayıf sahne.'},
+    {voiceover: 'Kimseye yorgunum diyemediğin için kendi içinde yalnızlaşıyorsun.'},
+  ];
+  const rule = buildSceneRevisionContinuityRule(1, scenes);
+  assert.match(rule, /ÖNCEKİ SAHNE \(Sahne 1\)/);
+  assert.match(rule, /Sürekli güçlü görünmeye çalışmak/);
+  assert.match(rule, /SONRAKİ SAHNE \(Sahne 3\)/);
+  assert.match(rule, /Kimseye yorgunum diyemediğin/);
+  assert.match(rule, /TEK BİR PARAGRAF/);
+
+  const firstRule = buildSceneRevisionContinuityRule(0, scenes);
+  assert.doesNotMatch(firstRule, /ÖNCEKİ SAHNE/);
+  assert.match(firstRule, /SONRAKİ SAHNE \(Sahne 2\)/);
+});
+
+test('buildAllHookOptionsInstructions covers all 3 styles and bridges directly into Scene 2 when provided', () => {
+  const instructions = buildAllHookOptionsInstructions(
+    'Çünkü herkesi memnun ederken kendi sesini kısarsın.',
+  );
   assert.match(instructions, /style: "question"/);
   assert.match(instructions, /style: "philosopher_quote"/);
   assert.match(instructions, /style: "confrontation"/);
+  assert.match(instructions, /Çünkü herkesi memnun ederken kendi sesini kısarsın\./);
 });
