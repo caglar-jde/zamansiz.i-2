@@ -937,13 +937,123 @@ export function generateSocialCopy(options: {
         .join('\n');
 
   const normalizeBrandCase = (text: string) =>
-    text.replace(/@Zamansiz\.i/g, '@zamansiz.i');
+    text
+      .replace(/@Zamansiz\.i/gi, '@zamansiz.i')
+      .replace(/\r\n/g, '\n')
+      .trim();
 
-  const reelsCaption = normalizeBrandCase(
-    aiSocialCopy?.reelsCaption?.trim() || fallbackReelsCaption,
+  const stripTrailingHandle = (text: string) =>
+    text
+      .replace(/(?:\s*[—–\-|·]*\s*)?@zamansiz\.i\s*$/i, '')
+      .trim();
+
+  const countWords = (text: string) =>
+    text
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length;
+
+  const ensureRichSocialCaption = (
+    rawAiCaption: string | undefined,
+    kind: 'reels' | 'carousel',
+    fallback: string,
+  ): string => {
+    const cleaned = normalizeBrandCase(rawAiCaption ?? '');
+    if (!cleaned) return fallback;
+
+    const withoutHandle = stripTrailingHandle(cleaned);
+    const wordCount = countWords(withoutHandle);
+    const nonEmptyLines = cleaned
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const hasQuestion = cleaned.includes('?');
+    const hasParagraphBreak = cleaned.includes('\n\n') || nonEmptyLines.length >= 3;
+
+    // Preserve AI captions that already have real editorial depth and readability
+    if (wordCount >= 24 && cleaned.length >= 150 && (hasParagraphBreak || hasQuestion)) {
+      return cleaned.includes('@zamansiz.i')
+        ? cleaned
+        : `${cleaned}\n\n@zamansiz.i`;
+    }
+
+    // If the AI returned a collapsed 1-liner, keep its sharp hook and enrich with scene depth + question + CTA
+    const openingHook = withoutHandle || `${videoTitle}.`;
+    const hookNorm = openingHook.toLowerCase();
+
+    const candidateLines =
+      kind === 'reels'
+        ? [
+            subtitle?.trim() || '',
+            conciseHighlights[0]?.summary || firstScene?.caption?.trim() || '',
+            conciseHighlights[Math.min(2, conciseHighlights.length - 1)]?.summary || '',
+            lastScene
+              ? deriveConciseCarouselCardCopy(lastScene, scenes.length - 1, languageMode).summary
+              : '',
+          ]
+        : [
+            subtitle?.trim() || '',
+            bulletLines,
+            lastScene
+              ? deriveConciseCarouselCardCopy(lastScene, scenes.length - 1, languageMode).summary
+              : '',
+          ];
+
+    const bodyParts: string[] = [];
+    const seenNorm = new Set<string>([hookNorm]);
+    for (const rawPart of candidateLines) {
+      const part = rawPart.trim();
+      if (!part) continue;
+      const partNorm = part.toLowerCase();
+      if (seenNorm.has(partNorm) || hookNorm.includes(partNorm) || partNorm.includes(hookNorm)) {
+        continue;
+      }
+      seenNorm.add(partNorm);
+      bodyParts.push(part);
+      if (bodyParts.length >= 2) break;
+    }
+
+    if (bodyParts.length === 0) {
+      bodyParts.push(
+        isEn
+          ? 'Most truths do not shout; they stay quietly in the background until you finally pause long enough to hear them.'
+          : 'Bazı gerçekler bağırmaz; sen durup kendine gerçekten bakana kadar sessizce içerde birikir.',
+      );
+    }
+
+    const questionLine =
+      !hasQuestion && reflectionQuestion.trim() ? reflectionQuestion.trim() : '';
+
+    const ctaLine =
+      kind === 'reels'
+        ? isEn
+          ? 'Save this for a quiet night and leave your thought below. — @zamansiz.i'
+          : 'Sakin bir gece yeniden okumak için kaydet, düşünceni yoruma bırak. — @zamansiz.i'
+        : isEn
+          ? 'Swipe through, save the slide that hit closest, and share your answer. — @zamansiz.i'
+          : 'Kartları kaydır, en çok dokunan satırı kaydet ve cevabını yoruma bırak. — @zamansiz.i';
+
+    return [
+      openingHook,
+      '',
+      bodyParts.join('\n'),
+      '',
+      questionLine,
+      ctaLine,
+    ]
+      .filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''))
+      .join('\n');
+  };
+
+  const reelsCaption = ensureRichSocialCaption(
+    aiSocialCopy?.reelsCaption,
+    'reels',
+    fallbackReelsCaption,
   );
-  const carouselCaption = normalizeBrandCase(
-    aiSocialCopy?.carouselCaption?.trim() || fallbackCarouselCaption,
+  const carouselCaption = ensureRichSocialCaption(
+    aiSocialCopy?.carouselCaption,
+    'carousel',
+    fallbackCarouselCaption,
   );
 
   return {

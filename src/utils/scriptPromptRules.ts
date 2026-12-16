@@ -4,7 +4,7 @@ export type ScriptHookStyle = 'question' | 'philosopher_quote' | 'confrontation'
  * Cache version for `/api/generate-script`.
  * Bump whenever the prompt strategy changes so stale cached scripts are bypassed.
  */
-export const SCRIPT_PROMPT_VERSION = 13;
+export const SCRIPT_PROMPT_VERSION = 14;
 
 export const VISUAL_STAGING_PROMPT_RULES = [
   'SAHNE BAZLI OTOMATİK GÖRSEL, ÇÖP ADAM ANİMASYONU VE RENK ATMOSFERİ YÖNETİMİ (ÇOK ÖNEMLİ):',

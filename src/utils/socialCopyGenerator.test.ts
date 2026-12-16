@@ -137,7 +137,25 @@ test('generateSocialCopy creates distinct Reels and Carousel descriptions with @
   assert.ok(copy.carouselFullText.endsWith(copy.hashtagLine));
 });
 
-test('generateSocialCopy prefers AI-generated captions, lowercases handle, and caps hashtags at 5', () => {
+test('generateSocialCopy preserves rich multi-line AI captions, lowercases handle, and caps hashtags at 5', () => {
+  const aiReels = [
+    'Bildirimler susmadan zihin gerçekten dinlenmez.',
+    '',
+    'Ekranı kapatsan da dikkatin hâlâ bir sonraki mesajda asılı kalır. Sessizlik ancak kendini akıştan çektiğinde geri döner.',
+    '',
+    'Bugün telefonunu ilk kez ne zaman bilinçli olarak kenara bırakacaksın?',
+    'Sakin bir akşam için kaydet. — @Zamansiz.i',
+  ].join('\n');
+
+  const aiCarousel = [
+    '5 kartta dijital yorgunluktan çıkış notları.',
+    '',
+    'Zihnin yorgunluğu sadece işten değil, hiç bitmeyen küçük uyaranlardan gelir. Kartları kaydırıp kendine bir nefes alanı aç.',
+    '',
+    'En çok hangi kart seni anlattı?',
+    'Kaydet ve cevabını yoruma bırak. — @Zamansiz.i',
+  ].join('\n');
+
   const copy = generateSocialCopy({
     videoTitle: 'Dijital Tükenmişlik',
     category: 'psikoloji',
@@ -151,8 +169,8 @@ test('generateSocialCopy prefers AI-generated captions, lowercases handle, and c
     reflectionQuestion: 'Bugün ekranı ne zaman bırakabilirsin?',
     languageMode: 'tr',
     aiSocialCopy: {
-      reelsCaption: 'Bildirimler susmadan zihin dinlenmez. @Zamansiz.i',
-      carouselCaption: '5 kartta dijital yorgunluktan çıkış notları. @Zamansiz.i',
+      reelsCaption: aiReels,
+      carouselCaption: aiCarousel,
       hashtags: [
         '#zamansizi',
         'dijitaldetoks',
@@ -165,14 +183,57 @@ test('generateSocialCopy prefers AI-generated captions, lowercases handle, and c
     },
   });
 
-  assert.equal(copy.reelsCaption, 'Bildirimler susmadan zihin dinlenmez. @zamansiz.i');
+  assert.equal(copy.reelsCaption, aiReels.replace('@Zamansiz.i', '@zamansiz.i'));
   assert.equal(
     copy.carouselCaption,
-    '5 kartta dijital yorgunluktan çıkış notları. @zamansiz.i',
+    aiCarousel.replace('@Zamansiz.i', '@zamansiz.i'),
   );
   assert.ok(copy.hashtags.includes('#dijitaldetoks'));
   assert.ok(!copy.hashtags.includes('#zamansizi'));
   assert.equal(copy.hashtags.length, 5);
+});
+
+test('generateSocialCopy automatically enriches collapsed 1-sentence AI captions with depth, question, and save CTA', () => {
+  const copy = generateSocialCopy({
+    videoTitle: 'Acı ve Dayanıklılık',
+    subtitle: 'Her yara insanı büyütmez; bazıları sessizce yorar.',
+    category: 'varolus',
+    scenes: [
+      {
+        title: 'Sessiz Yıpranma',
+        caption: 'Bizi öldürmeyen şey her zaman güçlendirmez.',
+        voiceover: 'Nietzsche’nin sözünü herkes yarım hatırlar.',
+        carouselHeadline: 'Yarım Kalan Söz',
+        carouselSummary: 'Uzun süren sessiz yükler insanı güçlendirmek yerine içten içe inceltir.',
+      },
+      {
+        title: 'Gerçek İyileşme',
+        caption: 'Güç, acıya katlanmak değil onu anlayabilmektir.',
+        voiceover: 'İyileşmek, yaranı saklamayı bıraktığın gün başlar.',
+        carouselHeadline: 'Saklamayı Bırakmak',
+        carouselSummary: 'İyileşme, acıyı yüceltmekle değil onu dürüstçe görüp taşımayı bırakmakla başlar.',
+      },
+    ],
+    reflectionQuestion: 'Seni büyüttüğünü sandığın ama aslında yoran hangi yükü hâlâ taşıyorsun?',
+    languageMode: 'tr',
+    aiSocialCopy: {
+      reelsCaption: 'Her acı seni daha güçlü yapmaz; bazıları sadece sessizce törpüler. @zamansiz.i',
+      carouselCaption: 'Acı her zaman güçlendirmez. @zamansiz.i',
+      hashtags: ['#nietzsche', '#felsefe', '#varolus', '#psikoloji', '#kisiselgelisim'],
+    },
+  });
+
+  assert.ok(
+    copy.reelsCaption.startsWith(
+      'Her acı seni daha güçlü yapmaz; bazıları sadece sessizce törpüler.',
+    ),
+  );
+  assert.ok(copy.reelsCaption.includes('\n\n'));
+  assert.ok(copy.reelsCaption.includes('Seni büyüttüğünü sandığın'));
+  assert.ok(copy.reelsCaption.includes('@zamansiz.i'));
+  assert.ok(copy.reelsCaption.length > 180);
+  assert.ok(copy.carouselCaption.includes('01. Yarım Kalan Söz'));
+  assert.ok(copy.carouselCaption.includes('@zamansiz.i'));
 });
 
 test('analyzeHashtagOrthography compares #gölge vs #golge and warns about high-collision ASCII forms', () => {

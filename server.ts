@@ -1039,7 +1039,7 @@ async function startServer() {
         '- SIFIR DOLGU & SIFIR DERS KİTABI DİLİ: Kavramı dışarıdan anlatma; doğrudan izleyicinin ("sen") içine konuş. Zıtlık, sessizlik, beklenmedik keskinlik ve somut imgeler kullan.',
         '- SAHNE BAŞLIĞI ("title"): Her sahne için konuya özgü, 2–4 kelimelik edebi bir sahne başlığı yaz (ASLA "Giriş Kancası", "Kalp Kıran Fısıltı", "Kapanış" gibi teknik talimat ifadelerini başlık yapma).',
         '- KAYDIRMALI POST (CAROUSEL) KISA & VURUCU KARTLAR: Her sahnede "carouselHeadline" (2–4 kelimelik keskin, akılda kalıcı başlık) ve "carouselSummary" (8–15 kelimelik, tek nefeslik, ekran görüntüsü alıp saklanacak kadar etkileyici 1 kısa cümle veya iki minik cümle) üret. Reels metninin kopyası olmasın, kuru kişisel gelişim sloganı gibi durmasın.',
-        '- PAYLAŞIM AÇIKLAMASI & HASHTAGLER ("socialCopy"): Konuyla %100 bağlantılı olarak "reelsCaption" (1 keskin açılış satırı + 1–2 çok kısa, nefes alan edebi satır + 1 kısa soru/kaydet daveti + @zamansiz.i), "carouselCaption" (kaydırmaya ve kaydetmeye davet eden kısa, vurucu ayrı açıklama + 1 kısa soru + @zamansiz.i) ve "hashtags" (TAM OLARAK 5 ADET konuyla doğrudan ilgili, popüler ve viral keşfet odaklı #hashtag — #zamansizi veya #zamansiz.i EKLEME; Türkçe karakterli ve ASCII yazımlardan hangisi daha güçlüyse onu seç, aynı kelimenin iki halini tekrarlama) üret.',
+        '- PAYLAŞIM AÇIKLAMASI & HASHTAGLER ("socialCopy"): Konuyla %100 bağlantılı, INSTAGRAM\'DA OKUNMASI KEYİFLİ VE DOLU açıklamalar yaz (ASLA tek cümlelik kısa bir satırla geçiştirme!). Hem "reelsCaption" hem "carouselCaption" en az 45–85 kelime (yaklaşık 280–520 karakter) uzunluğunda ve satır boşluklarıyla ("\\n\\n") ayrılmış 4 net bölümden oluşsun: (1) 1 keskin açılış cümlesi, (2) videodaki cümleleri birebir tekrar etmeden konuyu derinleştiren 2–3 kısa, akıcı ve nefes alan cümlelik paragraf, (3) izleyicinin yorum yazmasını sağlayacak 1 samimi soru, (4) kısa kaydetme/paylaşma daveti + "@zamansiz.i" imzası. "carouselCaption" ayrıca kaydırmaya davet etsin. Açıklamaların içine #hashtag YAZMA. "hashtags" ise TAM OLARAK 5 ADET konuyla doğrudan ilgili, popüler ve viral keşfet odaklı #hashtag olsun (#zamansizi veya #zamansiz.i EKLEME; Türkçe karakterli ve ASCII yazımlardan hangisi daha güçlüyse onu seç, aynı kelimenin iki halini tekrarlama).',
         '- hookOptions içindeki seçili style ("' +
           hookStyle +
           '") ile Sahne 1 aynı olmalı; kullanıcı başka bir kancaya geçtiğinde Sahne 1 sorunsuzca Sahne 2 ile gerilimli bir bağ kurabilmeli. Her hookOption 10–14 kelimelik 1–2 keskin cümle olsun; ilk 3–6 kelime akışı anında durdursun.',
@@ -1086,12 +1086,12 @@ async function startServer() {
                 reelsCaption: {
                   type: Type.STRING,
                   description:
-                    'Reels videosu için konuyla bağlantılı, kaydetme/yorum çağrılı açıklama metni.',
+                    'Reels videosu için 45-85 kelimelik, \\n\\n ile ayrılmış 4 bölümlü Instagram açıklaması: açılış cümlesi, 2-3 kısa derinleştirici cümle, 1 yorum sorusu, kaydetme daveti ve @zamansiz.i. Asla tek cümle olmasın; hashtag içermesin.',
                 },
                 carouselCaption: {
                   type: Type.STRING,
                   description:
-                    'Kaydırmalı post (Carousel) için kaydırmaya davet eden, ayrı açıklama metni.',
+                    'Kaydırmalı post (Carousel) için 45-80 kelimelik, \\n\\n ile ayrılmış 4 bölümlü ayrı Instagram açıklaması: kaydırma açılışı, 2-3 kısa özet/derinleştirme cümlesi, 1 soru, kaydetme daveti ve @zamansiz.i. Asla tek cümle olmasın; hashtag içermesin.',
                 },
                 hashtags: {
                   type: Type.ARRAY,
@@ -1644,7 +1644,7 @@ async function startServer() {
         '- coverTitle: Kapak başlığı, en fazla 6 kelime; Reels başlığından FARKLI ve çok vurucu olsun.',
         '- coverSubtitle: Kapak alt cümlesi, en fazla 9 kelime, merak uyandırıp kaydırtmalı.',
         '- reflectionQuestion: Son slaytta okuyanı duraksatan, en fazla 11 kelimelik tek bir soru.',
-        '- carouselCaption: Kısa ve nefes alan paylaşım açıklaması: 1 vurucu açılış satırı, 1–2 çok kısa satırlık öz, kısa kaydet daveti, 1 soru, Reels videosuna tek satır yönlendirme (örn. "Bu konunun videosu profilde.") ve @zamansiz.i imzası. Hashtag YAZMA.',
+        '- carouselCaption: Instagram\'da okunması akıcı ve doyurucu, 45–80 kelimelik, satır boşluklarıyla ("\\n\\n") ayrılmış 4 bölümlü paylaşım açıklaması (ASLA tek cümle yazma!): (1) kaydırmaya çeken 1 vurucu açılış cümlesi, (2) kartların ana duygusunu derinleştiren 2–3 kısa nefes alan cümle, (3) okuyanı yoruma davet eden 1 soru, (4) kısa kaydet daveti, Reels videosuna tek satır yönlendirme (örn. "Bu konunun videosu profilde.") ve @zamansiz.i imzası. Hashtag YAZMA.',
         isEnglish
           ? '- Tüm metinleri akıcı, kısa ve vurucu İNGİLİZCE yaz.'
           : '- Tüm metinleri kısa, duru ve vurucu TÜRKÇE yaz.',
