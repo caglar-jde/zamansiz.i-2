@@ -144,11 +144,13 @@ const TTS_QUOTA_STATE_PATH = path.join(
 const SCRIPT_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-script-cache');
 const TRENDING_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-trends-cache');
 const MUSIC_CACHE_DIR = path.join(os.tmpdir(), 'kasvet-music-cache');
-// Voice preview samples live in the project folder (not temp) so each voice's
-// fixed sample costs Gemini quota only once, ever.
+// Voice preview samples & voiced clips live in the project folder (not temp) so
+// previously voiced ElevenLabs & Gemini clips don't get wiped across restarts.
 const VOICE_SAMPLE_DIR = path.join(__dirname, '.cache', 'voice-samples');
+const TTS_LIBRARY_DIR = path.join(__dirname, '.cache', 'tts-library');
 try {
   fs.mkdirSync(VOICE_SAMPLE_DIR, {recursive: true});
+  fs.mkdirSync(TTS_LIBRARY_DIR, {recursive: true});
   fs.mkdirSync(DISK_CACHE_DIR, {recursive: true});
   fs.mkdirSync(SCRIPT_CACHE_DIR, {recursive: true});
   fs.mkdirSync(TRENDING_CACHE_DIR, {recursive: true});
@@ -2403,16 +2405,34 @@ async function startServer() {
                 : undefined;
           const nextText =
             idx < spokenScenes.length - 1 ? spokenScenes[idx + 1].text : undefined;
-          const hash = crypto
+          // Stable per-scene cache key (independent of neighbor edits so editing 1 scene
+          // never forces re-voicing untouched scenes; neighbor context is still passed on synthesis).
+          const stableHash = crypto
+            .createHash('sha256')
+            .update(
+              `eleven-v5|${ELEVENLABS_MODEL_ID}|${ELEVENLABS_VOICE_SETTINGS.stability}|${elVoice.voiceId}|${resolveElevenLabsLanguageCode(speechLanguage)}|${requestText}`,
+            )
+            .digest('hex');
+          const legacyHash = crypto
             .createHash('sha256')
             .update(
               `eleven-v4-ctx|${ELEVENLABS_MODEL_ID}|${ELEVENLABS_VOICE_SETTINGS.stability}|${elVoice.voiceId}|${resolveElevenLabsLanguageCode(speechLanguage)}|${requestText}|${previousText ?? ''}|${nextText ?? ''}`,
             )
             .digest('hex');
-          const cachePath = path.join(
+          const primaryDir = body.isSamplePreview ? VOICE_SAMPLE_DIR : TTS_LIBRARY_DIR;
+          const cachePath = path.join(primaryDir, `eleven-${stableHash}.mp3`);
+          const legacyPath = path.join(
             body.isSamplePreview ? VOICE_SAMPLE_DIR : DISK_CACHE_DIR,
-            `eleven-${hash}.mp3`,
+            `eleven-${legacyHash}.mp3`,
           );
+          if (!fs.existsSync(cachePath) && fs.existsSync(legacyPath)) {
+            try {
+              fs.mkdirSync(path.dirname(cachePath), {recursive: true});
+              fs.copyFileSync(legacyPath, cachePath);
+            } catch {
+              // ignore migration copy error
+            }
+          }
           return {id: s.id, requestText, previousText, nextText, cachePath};
         });
         const forceRefresh = Boolean(body.forceRefresh) && !body.cacheOnly;

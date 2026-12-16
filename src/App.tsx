@@ -33,6 +33,7 @@ import {
   Share2,
   Sliders,
   Square,
+  Trash2,
   TrendingUp,
   Upload,
   Volume2,
@@ -219,6 +220,19 @@ import {
   estimateElevenLabsCredits,
   formatElevenLabsCredits,
 } from './utils/elevenLabsTts';
+import {
+  buildVoiceClipKey,
+  buildVoiceSampleKey,
+  deleteVoiceSampleRecord,
+  getVoiceClipRecord,
+  getVoiceSampleRecord,
+  listVoiceSampleRecords,
+  lookupSavedVoiceClipsForScenes,
+  saveVoiceClipRecord,
+  saveVoiceClipsBatch,
+  saveVoiceSampleRecord,
+  type SavedVoiceSampleRecord,
+} from './utils/voiceLibraryDb';
 import {
   buildCarouselZipFilename,
   buildScenesZipFilename,
@@ -1856,7 +1870,34 @@ export default function App() {
   const toneSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const comboTailTimerRef = useRef<number | null>(null);
   const toneSampleCacheRef = useRef<Map<string, string>>(new Map());
+  const [savedVoiceSamples, setSavedVoiceSamples] = useState<
+    SavedVoiceSampleRecord[]
+  >([]);
+  const [playingLibrarySampleKey, setPlayingLibrarySampleKey] = useState<
+    string | null
+  >(null);
+  const savedSampleKeySet = useMemo(
+    () => new Set(savedVoiceSamples.map((s) => s.key)),
+    [savedVoiceSamples],
+  );
   const decodedCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
+
+  // Hydrate persistent browser Voice Library (saved preview samples) on mount
+  useEffect(() => {
+    let cancelled = false;
+    void listVoiceSampleRecords().then((records) => {
+      if (cancelled) return;
+      for (const rec of records) {
+        if (rec.key && rec.audioDataUrl) {
+          toneSampleCacheRef.current.set(rec.key, rec.audioDataUrl);
+        }
+      }
+      setSavedVoiceSamples(records);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const synthPlayerRef = useRef<LiveDarkwavePlayer | null>(null);
   const fallbackTimerRef = useRef<number | null>(null);
   const outroSwellTimerRef = useRef<number | null>(null);
@@ -2208,6 +2249,7 @@ export default function App() {
       toneSourceRef.current = null;
     }
     setPreviewPlayingMode('none');
+    setPlayingLibrarySampleKey(null);
   }, []);
 
   const playBrowserSpeechPreview = useCallback(
@@ -2332,7 +2374,13 @@ export default function App() {
           : activePreset.stylePrompt;
 
       const effectiveVoiceEngine = activePreset.engineMode ?? 'auto';
-      const cacheKey = `${effectiveVoiceEngine}:${languageMode}:${activePreset.id}:${activePreset.voiceName}:${samplePhrase.slice(0, 96)}`;
+      const cacheKey = buildVoiceSampleKey({
+        engine: effectiveVoiceEngine,
+        language: languageMode,
+        presetId: activePreset.id,
+        voiceName: activePreset.voiceName,
+        sampleText: samplePhrase,
+      });
       const sampleRequestBody = {
         scenes: [{id: 1, text: samplePhrase}],
         stylePrompt: effectiveStylePrompt,
@@ -2341,6 +2389,28 @@ export default function App() {
         language: languageMode,
         voiceEngine: effectiveVoiceEngine,
         isSamplePreview: true,
+      };
+
+      const persistSampleToLibrary = (dataUrl: string, mimeType = 'audio/mpeg') => {
+        toneSampleCacheRef.current.set(cacheKey, dataUrl);
+        const rec: SavedVoiceSampleRecord = {
+          key: cacheKey,
+          presetId: activePreset.id,
+          presetLabel: activePreset.label,
+          voiceName: activePreset.voiceName,
+          engine: effectiveVoiceEngine,
+          language: languageMode,
+          sampleText: samplePhrase,
+          audioDataUrl: dataUrl,
+          mimeType,
+          savedAt: new Date().toISOString(),
+        };
+        void saveVoiceSampleRecord(rec).then(() => {
+          setSavedVoiceSamples((prev) => {
+            const filtered = prev.filter((item) => item.key !== rec.key);
+            return [rec, ...filtered];
+          });
+        });
       };
 
       let audioDataUrl: string | undefined;
@@ -2353,6 +2423,13 @@ export default function App() {
         audioDataUrl = DEFAULT_SCENE_AUDIOS[1];
       } else {
         audioDataUrl = toneSampleCacheRef.current.get(cacheKey);
+        if (!audioDataUrl) {
+          const savedLocal = await getVoiceSampleRecord(cacheKey);
+          if (savedLocal?.audioDataUrl) {
+            audioDataUrl = savedLocal.audioDataUrl;
+            toneSampleCacheRef.current.set(cacheKey, audioDataUrl);
+          }
+        }
       }
 
       // "Sesi Dinle" with music: once the script is voiced, play the real narration of
@@ -2424,7 +2501,7 @@ export default function App() {
             const savedClip = saved.clips?.[0];
             if (savedClip?.audioBase64) {
               audioDataUrl = `data:${savedClip.mimeType};base64,${savedClip.audioBase64}`;
-              toneSampleCacheRef.current.set(cacheKey, audioDataUrl);
+              persistSampleToLibrary(audioDataUrl, savedClip.mimeType);
             }
           }
         } catch {
@@ -2502,7 +2579,7 @@ export default function App() {
             });
           }
           audioDataUrl = `data:${clip.mimeType};base64,${clip.audioBase64}`;
-          toneSampleCacheRef.current.set(cacheKey, audioDataUrl);
+          persistSampleToLibrary(audioDataUrl, clip.mimeType);
         }
 
         let buffer = decodedCacheRef.current.get(audioDataUrl);
@@ -2630,73 +2707,135 @@ export default function App() {
       const lastTargetSceneId =
         targetScenes[targetScenes.length - 1]?.id ?? null;
 
-      try {
-        const ttsRes = await fetch('/api/generate-voiceover', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            scenes: targetScenes.map((s) => ({
-              id: s.id,
-              text: s.voiceover,
-              isFinalPunch: Boolean(
-                whisperFinalScene &&
-                  lastTargetSceneId !== null &&
-                  s.id === lastTargetSceneId &&
-                  (!mergeIntoExisting ||
-                    s.id ===
-                      scenesRef.current[scenesRef.current.length - 1]?.id),
-              ),
-            })),
-            stylePrompt: effectiveStylePrompt,
-            voiceName: preset.voiceName,
-            presetId: preset.id,
-            language: languageMode,
-            voiceEngine: effectiveVoiceEngine,
-            whisperFinalScene,
-          }),
-        });
-        const ttsData = await parseApiJsonResponse<{
-          error?: string;
-          clips?: Array<{id: number; audioBase64: string; mimeType: string}>;
-          engine?: 'gemini' | 'neural_free' | 'elevenlabs';
-          engineLabel?: string;
-          fallbackUsed?: boolean;
-          fallbackReason?: string;
-          batched?: boolean;
-          quota?: TtsQuotaSnapshot;
-        }>(ttsRes, 'Hazır seslendirme yüklenemedi.');
-        if (ttsData.quota) {
-          applyTtsQuotaUpdate(ttsData.quota);
-        }
-        if (!ttsRes.ok) {
-          throw new Error(ttsData.error || 'Hazır seslendirme yüklenemedi.');
-        }
+      const sceneItems = targetScenes.map((s) => ({
+        id: s.id,
+        text: s.voiceover,
+        isFinalPunch: Boolean(
+          whisperFinalScene &&
+            lastTargetSceneId !== null &&
+            s.id === lastTargetSceneId &&
+            (!mergeIntoExisting ||
+              s.id === scenesRef.current[scenesRef.current.length - 1]?.id),
+        ),
+      }));
 
-        const audioMap: Record<number, string> = {};
-        const voicedMap: Record<number, string> = {};
-        const textById = new Map(
-          targetScenes.map((s) => [s.id, s.voiceover.trim()]),
+      try {
+        // 1. Check persistent local Voice Library first so previously voiced ElevenLabs/Gemini
+        // scenes NEVER burn credits or require re-voicing again.
+        const libraryLookup =
+          effectiveVoiceEngine !== 'neural_free'
+            ? await lookupSavedVoiceClipsForScenes({
+                scenes: sceneItems,
+                engine: effectiveVoiceEngine,
+                language: languageMode,
+                presetId: preset.id,
+                voiceName: preset.voiceName,
+              })
+            : {
+                cachedAudioById: {} as Record<number, string>,
+                cachedTextById: {} as Record<number, string>,
+                missingSceneIds: sceneItems.map((s) => s.id),
+              };
+
+        const audioMap: Record<number, string> = {
+          ...libraryLookup.cachedAudioById,
+        };
+        const voicedMap: Record<number, string> = {
+          ...libraryLookup.cachedTextById,
+        };
+
+        const missingItems = sceneItems.filter((item) =>
+          libraryLookup.missingSceneIds.includes(item.id),
         );
-        for (const clip of ttsData.clips as Array<{
-          id: number;
-          audioBase64: string;
-          mimeType: string;
-        }>) {
-          audioMap[clip.id] = `data:${clip.mimeType};base64,${clip.audioBase64}`;
-          const t = textById.get(clip.id);
-          if (t !== undefined) {
-            voicedMap[clip.id] = t;
+
+        if (missingItems.length > 0) {
+          const ttsRes = await fetch('/api/generate-voiceover', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              scenes: missingItems,
+              stylePrompt: effectiveStylePrompt,
+              voiceName: preset.voiceName,
+              presetId: preset.id,
+              language: languageMode,
+              voiceEngine: effectiveVoiceEngine,
+              whisperFinalScene,
+            }),
+          });
+          const ttsData = await parseApiJsonResponse<{
+            error?: string;
+            clips?: Array<{id: number; audioBase64: string; mimeType: string}>;
+            engine?: 'gemini' | 'neural_free' | 'elevenlabs';
+            engineLabel?: string;
+            fallbackUsed?: boolean;
+            fallbackReason?: string;
+            batched?: boolean;
+            quota?: TtsQuotaSnapshot;
+          }>(ttsRes, 'Hazır seslendirme yüklenemedi.');
+          if (ttsData.quota) {
+            applyTtsQuotaUpdate(ttsData.quota);
           }
-        }
-        if (ttsData.engine && ttsData.engineLabel) {
+          if (!ttsRes.ok) {
+            throw new Error(ttsData.error || 'Hazır seslendirme yüklenemedi.');
+          }
+
+          const itemById = new Map(missingItems.map((s) => [s.id, s]));
+          const nowIso = new Date().toISOString();
+          const toPersist = [];
+          for (const clip of ttsData.clips as Array<{
+            id: number;
+            audioBase64: string;
+            mimeType: string;
+          }>) {
+            const dataUrl = `data:${clip.mimeType};base64,${clip.audioBase64}`;
+            audioMap[clip.id] = dataUrl;
+            const item = itemById.get(clip.id);
+            if (item) {
+              const trimmed = item.text.trim();
+              voicedMap[clip.id] = trimmed;
+              if (effectiveVoiceEngine !== 'neural_free') {
+                toPersist.push({
+                  key: buildVoiceClipKey({
+                    engine: effectiveVoiceEngine,
+                    language: languageMode,
+                    presetId: preset.id,
+                    voiceName: preset.voiceName,
+                    isFinalPunch: item.isFinalPunch,
+                    text: trimmed,
+                  }),
+                  presetId: preset.id,
+                  engine: effectiveVoiceEngine,
+                  language: languageMode,
+                  isFinalPunch: item.isFinalPunch,
+                  text: trimmed,
+                  audioDataUrl: dataUrl,
+                  mimeType: clip.mimeType,
+                  savedAt: nowIso,
+                });
+              }
+            }
+          }
+          if (toPersist.length > 0) {
+            void saveVoiceClipsBatch(toPersist);
+          }
+          if (ttsData.engine && ttsData.engineLabel) {
+            setActiveVoiceEngineInfo({
+              engine: ttsData.engine,
+              label: ttsData.engineLabel,
+              fallbackUsed: Boolean(ttsData.fallbackUsed),
+              fallbackReason: ttsData.fallbackReason,
+              batched: Boolean(ttsData.batched),
+            });
+          }
+        } else if (effectiveVoiceEngine === 'elevenlabs') {
           setActiveVoiceEngineInfo({
-            engine: ttsData.engine,
-            label: ttsData.engineLabel,
-            fallbackUsed: Boolean(ttsData.fallbackUsed),
-            fallbackReason: ttsData.fallbackReason,
-            batched: Boolean(ttsData.batched),
+            engine: 'elevenlabs',
+            label: `ElevenLabs · ${preset.label.split('·')[0].trim()} (Kütüphaneden)`,
+            fallbackUsed: false,
+            batched: false,
           });
         }
+
         setSceneAudios((prev) => {
           for (const idKey of Object.keys(audioMap)) {
             const oldUrl = prev[Number(idKey)];
@@ -2761,7 +2900,36 @@ export default function App() {
           sceneId === lastSceneId,
       );
 
+      const singleClipKey = buildVoiceClipKey({
+        engine: effectiveVoiceEngine,
+        language: lang,
+        presetId: preset.id,
+        voiceName: preset.voiceName,
+        isFinalPunch,
+        text: trimmedText,
+      });
+
       try {
+        if (!options?.forceRefresh && effectiveVoiceEngine !== 'neural_free') {
+          const cachedClip = await getVoiceClipRecord(singleClipKey);
+          if (cachedClip?.audioDataUrl) {
+            if (sceneEditSeqRef.current[sceneId] !== reqSeq) {
+              return false;
+            }
+            const cachedUrl = cachedClip.audioDataUrl;
+            setSceneAudios((prev) => {
+              const oldUrl = prev[sceneId];
+              if (oldUrl && oldUrl !== cachedUrl) {
+                decodedCacheRef.current.delete(oldUrl);
+              }
+              return {...prev, [sceneId]: cachedUrl};
+            });
+            setVoicedSceneTexts((prev) => ({...prev, [sceneId]: trimmedText}));
+            setVoiceEnabled(true);
+            return true;
+          }
+        }
+
         const ttsRes = await fetch('/api/generate-voiceover', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -2809,6 +2977,19 @@ export default function App() {
           throw new Error('Sahne ses verisi boş döndü.');
         }
         const nextUrl = `data:${clip.mimeType};base64,${clip.audioBase64}`;
+        if (effectiveVoiceEngine !== 'neural_free') {
+          void saveVoiceClipRecord({
+            key: singleClipKey,
+            presetId: preset.id,
+            engine: effectiveVoiceEngine,
+            language: lang,
+            isFinalPunch,
+            text: trimmedText,
+            audioDataUrl: nextUrl,
+            mimeType: clip.mimeType,
+            savedAt: new Date().toISOString(),
+          });
+        }
 
         if (ttsData.engine && ttsData.engineLabel) {
           setActiveVoiceEngineInfo({
@@ -3731,13 +3912,57 @@ export default function App() {
       !scriptPreparedFlag &&
       topicInput.trim().toLowerCase() === DEFAULT_KINTSUGI_TOPIC.toLowerCase();
 
-    // Only scenes without a voice, or whose text changed since voicing, need (paid) voicing
-    const scenesNeedingVoice = scenes.length > 0 ? staleVoiceSceneIds.length : 0;
+    // Only scenes without a voice (and not already saved in the Voice Library) need paid voicing
+    let effectiveSceneAudios = sceneAudios;
+    let effectiveVoicedTexts = voicedSceneTexts;
+    let remainingStaleIds =
+      scenes.length > 0
+        ? getStaleVoiceSceneIds(scenes, effectiveSceneAudios, effectiveVoicedTexts)
+        : [];
+
+    const activeEngine = activePreset.engineMode ?? 'auto';
+    if (
+      voiceEnabled &&
+      remainingStaleIds.length > 0 &&
+      activeEngine !== 'neural_free'
+    ) {
+      const lastSceneId = scenes[scenes.length - 1]?.id ?? null;
+      const staleLookup = await lookupSavedVoiceClipsForScenes({
+        scenes: scenes
+          .filter((sc) => remainingStaleIds.includes(sc.id))
+          .map((sc) => ({
+            id: sc.id,
+            text: sc.voiceover,
+            isFinalPunch: Boolean(
+              whisperFinalScene && lastSceneId !== null && sc.id === lastSceneId,
+            ),
+          })),
+        engine: activeEngine,
+        language: languageMode,
+        presetId: activePreset.id,
+        voiceName: activePreset.voiceName,
+      });
+      if (Object.keys(staleLookup.cachedAudioById).length > 0) {
+        effectiveSceneAudios = {
+          ...effectiveSceneAudios,
+          ...staleLookup.cachedAudioById,
+        };
+        effectiveVoicedTexts = {
+          ...effectiveVoicedTexts,
+          ...staleLookup.cachedTextById,
+        };
+        setSceneAudios(effectiveSceneAudios);
+        setVoicedSceneTexts(effectiveVoicedTexts);
+        remainingStaleIds = staleLookup.missingSceneIds;
+      }
+    }
+
+    const scenesNeedingVoice = scenes.length > 0 ? remainingStaleIds.length : 0;
 
     const willUseGeminiVoice =
       voiceEnabled &&
       (scenes.length === 0 || scenesNeedingVoice > 0) &&
-      (activePreset.engineMode ?? 'auto') !== 'neural_free' &&
+      activeEngine !== 'neural_free' &&
       !(
         (isDefaultKintsugi || matchesDefaultKintsugiVoiceovers(scenes)) &&
         activePreset.id === 'charon'
@@ -3795,11 +4020,11 @@ export default function App() {
       }
 
       if (voiceEnabled) {
-        // Voice only what is missing or changed; finished scenes keep their voice (no new credits)
+        // Voice only what is missing or changed; finished or library-cached scenes keep their voice (0 credits)
         const staleAfterPrep = getStaleVoiceSceneIds(
           activeBuiltScenes,
-          sceneAudios,
-          voicedSceneTexts,
+          effectiveSceneAudios,
+          effectiveVoicedTexts,
         );
         const voiceEverything =
           staleAfterPrep.length === activeBuiltScenes.length;
@@ -5251,6 +5476,16 @@ export default function App() {
       clearPendingSceneEditTimers();
 
       const cleanRestoredAudios = sanitizeSceneAudiosMap(snapshot.sceneAudios);
+      const restorePreset = matchedPreset ?? selectedPresetRef.current;
+      const restoreEngine = restorePreset.engineMode ?? 'auto';
+      const restoreLang: OutputLanguageMode = snapshot.languageMode === 'en' ? 'en' : 'tr';
+      const restoreWhisper =
+        typeof snapshot.whisperFinalScene === 'boolean'
+          ? snapshot.whisperFinalScene
+          : true;
+      const restoreLastId =
+        renderedScenes[renderedScenes.length - 1]?.id ?? null;
+
       if (Object.keys(cleanRestoredAudios).length > 0) {
         setSceneAudios(cleanRestoredAudios);
         setVoicedSceneTexts(
@@ -5260,9 +5495,64 @@ export default function App() {
               .map((sc) => [sc.id, sc.voiceover.trim()]),
           ),
         );
+        // Seed restored project audio clips into persistent Voice Library so they never need re-voicing
+        if (restoreEngine !== 'neural_free') {
+          const nowIso = new Date().toISOString();
+          void saveVoiceClipsBatch(
+            renderedScenes
+              .filter((sc) => Boolean(cleanRestoredAudios[sc.id]))
+              .map((sc) => {
+                const isFinal = Boolean(
+                  restoreWhisper && restoreLastId !== null && sc.id === restoreLastId,
+                );
+                const text = sc.voiceover.trim();
+                const dataUrl = cleanRestoredAudios[sc.id];
+                const mimeMatch = /^data:([^;,]+);/i.exec(dataUrl);
+                return {
+                  key: buildVoiceClipKey({
+                    engine: restoreEngine,
+                    language: restoreLang,
+                    presetId: restorePreset.id,
+                    voiceName: restorePreset.voiceName,
+                    isFinalPunch: isFinal,
+                    text,
+                  }),
+                  presetId: restorePreset.id,
+                  engine: restoreEngine,
+                  language: restoreLang,
+                  isFinalPunch: isFinal,
+                  text,
+                  audioDataUrl: dataUrl,
+                  mimeType: mimeMatch?.[1] ?? 'audio/mpeg',
+                  savedAt: nowIso,
+                };
+              }),
+          );
+        }
       } else {
         setSceneAudios({});
         setVoicedSceneTexts({});
+        // Try recovering already-voiced clips from the persistent browser Voice Library (0 credits)
+        if (restoreEngine !== 'neural_free') {
+          void lookupSavedVoiceClipsForScenes({
+            scenes: renderedScenes.map((sc) => ({
+              id: sc.id,
+              text: sc.voiceover,
+              isFinalPunch: Boolean(
+                restoreWhisper && restoreLastId !== null && sc.id === restoreLastId,
+              ),
+            })),
+            engine: restoreEngine,
+            language: restoreLang,
+            presetId: restorePreset.id,
+            voiceName: restorePreset.voiceName,
+          }).then((hit) => {
+            if (Object.keys(hit.cachedAudioById).length > 0) {
+              setSceneAudios(hit.cachedAudioById);
+              setVoicedSceneTexts(hit.cachedTextById);
+            }
+          });
+        }
       }
 
       return renderedScenes;
@@ -8875,15 +9165,31 @@ export default function App() {
                             Dinlenecek Örnek Cümle:
                           </span>
                           <span className="text-[10px] text-stone-500">
-                            {selectedPreset.engineMode === 'neural_free'
-                              ? 'Kotasız ses · 0 kota harcar'
-                              : selectedPreset.engineMode === 'elevenlabs'
-                                ? `ElevenLabs · ilk dinleyiş ~${estimateElevenLabsCredits([activePreviewSample.text])} kredi, sonra kayıtlı${
-                                    elevenLabsStatus?.remaining != null
-                                      ? ` · Kalan kredi: ${formatElevenLabsCredits(elevenLabsStatus.remaining)}`
-                                      : ''
-                                  }`
-                                : 'Her sesin ilk dinlenişi 1 kota harcar · sonra kalıcı olarak kayıtlı, tekrar harcamaz'}
+                            {(() => {
+                              const currentSampleKey = buildVoiceSampleKey({
+                                engine: selectedPreset.engineMode ?? 'auto',
+                                language: languageMode,
+                                presetId: selectedPreset.id,
+                                voiceName: selectedPreset.voiceName,
+                                sampleText: activePreviewSample.text,
+                              });
+                              const isCurrentSampleSaved =
+                                savedSampleKeySet.has(currentSampleKey);
+                              if (selectedPreset.engineMode === 'neural_free') {
+                                return 'Kotasız ses · 0 kota harcar';
+                              }
+                              if (isCurrentSampleSaved) {
+                                return '✓ Kütüphanede kayıtlı · 0 kredi (tekrar seslendirme gerekmez)';
+                              }
+                              if (selectedPreset.engineMode === 'elevenlabs') {
+                                return `ElevenLabs · ilk dinleyiş ~${estimateElevenLabsCredits([activePreviewSample.text])} kredi, sonra kütüphaneye kaydedilir${
+                                  elevenLabsStatus?.remaining != null
+                                    ? ` · Kalan kredi: ${formatElevenLabsCredits(elevenLabsStatus.remaining)}`
+                                    : ''
+                                }`;
+                              }
+                              return 'İlk dinleyiş 1 kota harcar · sonra kalıcı olarak kütüphaneye kaydedilir';
+                            })()}
                           </span>
                         </div>
                         <p className="mt-1 italic text-stone-700">
@@ -9026,6 +9332,18 @@ export default function App() {
                               selectedMainTopic,
                             ),
                           );
+                          const presetSampleKey = buildVoiceSampleKey({
+                            engine: preset.engineMode ?? 'auto',
+                            language: languageMode,
+                            presetId: preset.id,
+                            voiceName: preset.voiceName,
+                            sampleText:
+                              languageMode === 'en'
+                                ? preset.sampleTextEn
+                                : preset.sampleText,
+                          });
+                          const isSampleInLibrary =
+                            savedSampleKeySet.has(presetSampleKey);
                           return (
                             <button
                               key={preset.id}
@@ -9058,6 +9376,34 @@ export default function App() {
                                   } else {
                                     setSceneAudios({});
                                     setVoicedSceneTexts({});
+                                    const nextEngine = preset.engineMode ?? 'auto';
+                                    if (nextEngine !== 'neural_free' && scenes.length > 0) {
+                                      const lastId = scenes[scenes.length - 1]?.id ?? null;
+                                      void lookupSavedVoiceClipsForScenes({
+                                        scenes: scenes.map((sc) => ({
+                                          id: sc.id,
+                                          text: sc.voiceover,
+                                          isFinalPunch: Boolean(
+                                            whisperFinalScene &&
+                                              lastId !== null &&
+                                              sc.id === lastId,
+                                          ),
+                                        })),
+                                        engine: nextEngine,
+                                        language: languageMode,
+                                        presetId: preset.id,
+                                        voiceName: preset.voiceName,
+                                      }).then((hit) => {
+                                        if (
+                                          selectedPresetRef.current.id !== preset.id ||
+                                          Object.keys(hit.cachedAudioById).length === 0
+                                        ) {
+                                          return;
+                                        }
+                                        setSceneAudios(hit.cachedAudioById);
+                                        setVoicedSceneTexts(hit.cachedTextById);
+                                      });
+                                    }
                                   }
                                 }
                               }}
@@ -9074,6 +9420,11 @@ export default function App() {
                                   {preset.label}
                                 </span>
                                 <div className="flex items-center gap-1.5 shrink-0">
+                                  {isSampleInLibrary && (
+                                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-800 border border-emerald-200">
+                                      Kayıtlı
+                                    </span>
+                                  )}
                                   <span
                                     className={`text-[10px] font-mono ${
                                       preset.engineMode === 'neural_free'
@@ -9111,6 +9462,183 @@ export default function App() {
                             </button>
                           );
                         })}
+                      </div>
+
+                      {/* Persistent Voice Samples Library */}
+                      <div className="mt-3 rounded-xl border border-stone-200 bg-[#FAF7F0] p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-semibold text-stone-900">
+                              Kayıtlı Deneme Sesleri Kütüphanesi ({savedVoiceSamples.length})
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-stone-500">
+                              Bir kez seslendirilen tüm deneme sesleri ve sahne kayıtları kütüphanede saklanır; tekrar kredi harcamadan anında çalınır.
+                            </p>
+                          </div>
+                          {!savedSampleKeySet.has(
+                            buildVoiceSampleKey({
+                              engine: selectedPreset.engineMode ?? 'auto',
+                              language: languageMode,
+                              presetId: selectedPreset.id,
+                              voiceName: selectedPreset.voiceName,
+                              sampleText: activePreviewSample.text,
+                            }),
+                          ) &&
+                            selectedPreset.engineMode !== 'neural_free' && (
+                              <button
+                                type="button"
+                                disabled={
+                                  previewLoadingMode !== 'none' || isCheckingQuota
+                                }
+                                onClick={() =>
+                                  void handleToggleVoiceSamplePreview('narrator')
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-700/40 bg-white px-2.5 py-1.5 text-[11px] font-medium text-amber-900 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <Mic className="h-3 w-3" />
+                                <span>Seçili Sesi Kütüphaneye Kaydet</span>
+                              </button>
+                            )}
+                        </div>
+
+                        {savedVoiceSamples.length === 0 ? (
+                          <p className="mt-2 rounded-lg border border-dashed border-stone-300 bg-white/70 px-3 py-2 text-[11px] text-stone-500">
+                            Henüz kayıtlı deneme sesi yok. Yukarıdan bir ses seçip “Seslendirmeni Dinle” dediğinde otomatik olarak buraya kaydedilir.
+                          </p>
+                        ) : (
+                          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {savedVoiceSamples.map((rec) => {
+                              const isPlayingRec =
+                                playingLibrarySampleKey === rec.key;
+                              const matchingPreset = NARRATOR_PRESETS.find(
+                                (p) => p.id === rec.presetId,
+                              );
+                              return (
+                                <div
+                                  key={rec.key}
+                                  className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-2.5 py-2"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="truncate text-[11px] font-semibold text-stone-900">
+                                        {rec.presetLabel}
+                                      </span>
+                                      <span
+                                        className={`shrink-0 font-mono text-[9px] font-semibold ${
+                                          rec.engine === 'elevenlabs'
+                                            ? 'text-indigo-700'
+                                            : 'text-amber-800'
+                                        }`}
+                                      >
+                                        {rec.engine === 'elevenlabs'
+                                          ? 'ElevenLabs'
+                                          : 'Gemini'}
+                                      </span>
+                                    </div>
+                                    <p className="mt-0.5 truncate text-[10px] italic text-stone-500">
+                                      “{rec.sampleText}”
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        if (isPlayingRec) {
+                                          stopTonePreview();
+                                          return;
+                                        }
+                                        stopTonePreview();
+                                        setIsPlaying(false);
+                                        setMusicPreviewPlaying(false);
+                                        setTonePreviewError(null);
+                                        try {
+                                          const ctx = ensureAudioContext();
+                                          let buffer = decodedCacheRef.current.get(
+                                            rec.audioDataUrl,
+                                          );
+                                          if (!buffer) {
+                                            const resp = await fetch(rec.audioDataUrl);
+                                            const arr = await resp.arrayBuffer();
+                                            buffer = await ctx.decodeAudioData(arr);
+                                            decodedCacheRef.current.set(
+                                              rec.audioDataUrl,
+                                              buffer,
+                                            );
+                                          }
+                                          const gain = ctx.createGain();
+                                          gain.gain.setValueAtTime(1.0, ctx.currentTime);
+                                          gain.connect(ctx.destination);
+                                          const src = ctx.createBufferSource();
+                                          src.buffer = buffer;
+                                          src.connect(gain);
+                                          toneSourceRef.current = src;
+                                          setPlayingLibrarySampleKey(rec.key);
+                                          src.onended = () => {
+                                            if (toneSourceRef.current !== src) return;
+                                            toneSourceRef.current = null;
+                                            setPlayingLibrarySampleKey(null);
+                                          };
+                                          src.start(ctx.currentTime + 0.02);
+                                        } catch {
+                                          setTonePreviewError(
+                                            'Kayıtlı ses çalınamadı.',
+                                          );
+                                        }
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-[#FAF7F0] px-2 py-1 text-[10px] font-medium text-stone-800 hover:border-amber-700 cursor-pointer"
+                                    >
+                                      {isPlayingRec ? (
+                                        <>
+                                          <Pause className="h-3 w-3 text-amber-800" />
+                                          <span>Durdur</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Play className="h-3 w-3 text-amber-800" />
+                                          <span>Dinle</span>
+                                        </>
+                                      )}
+                                    </button>
+                                    {matchingPreset &&
+                                      selectedPreset.id !== matchingPreset.id && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedPreset(matchingPreset);
+                                            setNarratorTab(
+                                              getNarratorTabForPreset(matchingPreset),
+                                            );
+                                            stopTonePreview();
+                                          }}
+                                          className="rounded-md border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-stone-700 hover:border-stone-400 cursor-pointer"
+                                        >
+                                          Seç
+                                        </button>
+                                      )}
+                                    <button
+                                      type="button"
+                                      title="Kütüphaneden sil"
+                                      aria-label={`${rec.presetLabel} deneme sesini sil`}
+                                      onClick={() => {
+                                        if (isPlayingRec) {
+                                          stopTonePreview();
+                                        }
+                                        toneSampleCacheRef.current.delete(rec.key);
+                                        void deleteVoiceSampleRecord(rec.key);
+                                        setSavedVoiceSamples((prev) =>
+                                          prev.filter((item) => item.key !== rec.key),
+                                        );
+                                      }}
+                                      className="rounded-md p-1 text-stone-400 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
 
                       {/* Custom Voice Recording / Upload & Style Profiling (Gemini tab only) */}
