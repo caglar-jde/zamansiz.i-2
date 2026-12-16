@@ -56,3 +56,15 @@ test('tears only appear for strong sorrow, later in the line', () => {
   const happy = inferSceneEmotion({text: 'Umutla yeniden başladın.'});
   assert.equal(getFaceParams(happy, 0.9).tear, 0);
 });
+
+test('overthinking and calm relief stems map to natural expressions', () => {
+  assert.equal(
+    inferSceneEmotion({text: 'Sürekli aşırı düşünmekten zihnin bunalıyor, için daralıyor.'}).emotion,
+    'anxious',
+  );
+  assert.equal(
+    inferSceneEmotion({text: 'Yükünü bıraktığında omzun hafifler, için ferahlar.'}).emotion,
+    'serene',
+  );
+});
+

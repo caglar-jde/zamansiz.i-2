@@ -156,12 +156,10 @@ import {
 } from './utils/sketchRenderer';
 import {
   deriveSceneVisualPlan,
-  getRecommendedPropsForScene,
-  SCENE_FLOW_PRESETS,
-  SCENE_POSE_LABELS,
+  deriveStoryVisualPlans,
+  inferThemeCategoryFromContent,
   SCENE_PROP_LABELS,
   SCENE_SETTING_LABELS,
-  type SceneFlowPresetId,
   type SceneMood,
   type SceneSetting,
 } from './utils/sceneVisuals';
@@ -1179,7 +1177,11 @@ function AnimatedSceneCanvas({
       const layerDark = isDarkVisualDensity(meta.density);
       const layerPalette = THEME_PALETTES[meta.category] ?? THEME_PALETTES.hayat_dersi;
       const progressVal =
-        liveProgress !== undefined ? liveProgress : meta.lastProgress;
+        liveProgress !== undefined
+          ? liveProgress
+          : timeSec > 0
+            ? (timeSec % 6.5) / 6.5
+            : meta.lastProgress;
 
       targetCtx.clearRect(0, 0, width, height);
       if (layerProc) {
@@ -1336,6 +1338,8 @@ function AnimatedSceneCanvas({
     palette.accentHex,
     palette.accentSoft,
     scene.id,
+    scene.voiceover,
+    scene.caption,
     scene.setting,
     scene.pose,
     scene.prop,
@@ -1403,10 +1407,7 @@ export default function App() {
   const [isGeneratingHooks, setIsGeneratingHooks] = useState<boolean>(false);
   const [hooksError, setHooksError] = useState<string | null>(null);
   const [visualDensity, setVisualDensity] = useState<VisualDensity>('dynamic');
-  const [activeSceneFlowId, setActiveSceneFlowId] =
-    useState<SceneFlowPresetId>('auto');
   const [activeStep2SceneIndex, setActiveStep2SceneIndex] = useState<number>(0);
-  const [step2EditAllScenes, setStep2EditAllScenes] = useState<boolean>(false);
   const [startMusicAtPeak, setStartMusicAtPeak] = useState<boolean>(true);
   const [detectedMusicPeakSec, setDetectedMusicPeakSec] = useState<number | null>(
     null,
@@ -1906,20 +1907,14 @@ export default function App() {
 
   // Live topic- & script-driven scene thumbnails for Step 2 dynamic visual strip
   const dynamicSceneCards = useMemo(() => {
+    const effectiveTopic = videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC;
+    const plans = deriveStoryVisualPlans({
+      topic: effectiveTopic,
+      category,
+      scenes,
+    });
     return scenes.map((scene, idx) => {
-      const plan = deriveSceneVisualPlan({
-        topic: videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC,
-        title: scene.title,
-        caption: scene.caption,
-        voiceover: scene.voiceover,
-        category,
-        sceneIndex: idx,
-        explicitSetting: scene.setting,
-        explicitPose: scene.pose,
-        explicitProp: scene.prop,
-        explicitCompanion: scene.companion,
-        explicitMood: scene.mood,
-      });
+      const plan = plans[idx];
       const thumbnail = renderSketchFrameDataUrl({
         sceneId: scene.id,
         setting: plan.setting,
@@ -1929,7 +1924,7 @@ export default function App() {
         mood: plan.mood,
         category,
         density: 'dynamic',
-        seedOffset: videoTitle.length * 13 + scene.id * 31,
+        seedOffset: effectiveTopic.length * 13 + scene.id * 31,
         width: 240,
         height: 426,
       });
@@ -2855,27 +2850,30 @@ export default function App() {
 
   const rerenderFramesWithVisuals = useCallback(
     (
-      nextCategory: ThemeCategory,
+      nextCategory?: ThemeCategory,
       nextDensity: VisualDensity = 'dynamic',
       forceRederive = false,
     ) => {
       const effectiveTopic = videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC;
-      setScenes((prev) =>
-        prev.map((scene, idx) => {
-          const plan = deriveSceneVisualPlan({
+      setScenes((prev) => {
+        const resolvedCategory =
+          nextCategory ??
+          inferThemeCategoryFromContent({
             topic: effectiveTopic,
-            title: scene.title,
-            caption: scene.caption,
-            voiceover: scene.voiceover,
-            category: nextCategory,
-            sceneIndex: idx,
-            explicitSetting: forceRederive ? undefined : scene.setting,
-            explicitPose: forceRederive ? undefined : scene.pose,
-            explicitProp: forceRederive ? undefined : scene.prop,
-            explicitCompanion: forceRederive ? undefined : scene.companion,
-            explicitMood: forceRederive ? undefined : scene.mood,
+            scenes: prev,
+            fallback: category,
           });
-
+        if (resolvedCategory !== category) {
+          setCategory(resolvedCategory);
+        }
+        const plans = deriveStoryVisualPlans({
+          topic: effectiveTopic,
+          category: resolvedCategory,
+          scenes: prev,
+          ignoreExplicit: forceRederive,
+        });
+        return prev.map((scene, idx) => {
+          const plan = plans[idx];
           return {
             ...scene,
             setting: plan.setting,
@@ -2883,7 +2881,7 @@ export default function App() {
             prop: plan.prop,
             companion: plan.companion,
             mood: plan.mood,
-            moodColor: THEME_PALETTES[nextCategory].accentName,
+            moodColor: THEME_PALETTES[resolvedCategory].accentName,
             image: renderSketchFrameDataUrl({
               sceneId: scene.id,
               setting: plan.setting,
@@ -2891,95 +2889,13 @@ export default function App() {
               prop: plan.prop,
               companion: plan.companion,
               mood: plan.mood,
-              category: nextCategory,
+              category: resolvedCategory,
               density: nextDensity,
               seedOffset: effectiveTopic.length * 13 + scene.id * 31,
             }),
           };
-        }),
-      );
-    },
-    [topicInput, videoTitle],
-  );
-
-  const handleApplySceneFlowPreset = useCallback(
-    (flowId: SceneFlowPresetId) => {
-      setActiveSceneFlowId(flowId);
-      if (flowId === 'auto') {
-        rerenderFramesWithVisuals(category, 'dynamic', true);
-        return;
-      }
-      const preset = SCENE_FLOW_PRESETS.find((p) => p.id === flowId);
-      if (!preset?.steps) return;
-      const effectiveTopic = videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC;
-      setScenes((prev) =>
-        prev.map((scene, idx) => {
-          const step = preset.steps![idx % preset.steps!.length];
-          return {
-            ...scene,
-            setting: step.setting,
-            pose: step.pose,
-            prop: step.prop,
-            companion: step.companion,
-            mood: step.mood,
-            image: renderSketchFrameDataUrl({
-              sceneId: scene.id,
-              setting: step.setting,
-              pose: step.pose,
-              prop: step.prop,
-              companion: step.companion,
-              mood: step.mood,
-              category,
-              density: 'dynamic',
-              seedOffset: effectiveTopic.length * 13 + scene.id * 31,
-            }),
-          };
-        }),
-      );
-    },
-    [category, rerenderFramesWithVisuals, topicInput, videoTitle],
-  );
-
-  const handleUpdateSingleSceneVisual = useCallback(
-    (
-      sceneIdx: number | 'all',
-      patch: Partial<
-        Pick<StoryScene, 'setting' | 'pose' | 'prop' | 'companion' | 'mood'>
-      >,
-    ) => {
-      const effectiveTopic = videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC;
-      setScenes((prev) =>
-        prev.map((scene, idx) => {
-          if (sceneIdx !== 'all' && idx !== sceneIdx) return scene;
-          const nextSetting = patch.setting ?? scene.setting ?? 'minimal_paper';
-          const nextPose = patch.pose ?? scene.pose ?? 'standing_holding';
-          const nextProp = patch.prop ?? scene.prop ?? 'compass_needle';
-          const nextCompanion =
-            patch.companion !== undefined
-              ? patch.companion
-              : Boolean(scene.companion);
-          const nextMood = patch.mood ?? scene.mood ?? 'quiet';
-          return {
-            ...scene,
-            setting: nextSetting,
-            pose: nextPose,
-            prop: nextProp,
-            companion: nextCompanion,
-            mood: nextMood,
-            image: renderSketchFrameDataUrl({
-              sceneId: scene.id,
-              setting: nextSetting,
-              pose: nextPose,
-              prop: nextProp,
-              companion: nextCompanion,
-              mood: nextMood,
-              category,
-              density: 'dynamic',
-              seedOffset: effectiveTopic.length * 13 + scene.id * 31,
-            }),
-          };
-        }),
-      );
+        });
+      });
     },
     [category, topicInput, videoTitle],
   );
@@ -3262,9 +3178,7 @@ export default function App() {
         attachedScriptFile?.name.replace(/\.[^.]+$/, '') ||
         'Özel Senaryo';
 
-      let elapsedSec = 0;
-      const builtScenes: StoryScene[] = rawScenes.slice(0, 5).map((item, idx) => {
-        const sceneNum = idx + 1;
+      const preparedSceneInputs = rawScenes.slice(0, 5).map((item, idx) => {
         const selectedHookVariant =
           idx === 0 && parsedHooksMap ? parsedHooksMap[hookStyle] : null;
         const syncedLine = (
@@ -3273,72 +3187,98 @@ export default function App() {
           item.voiceover ||
           item.caption
         ).trim();
-        const effectiveCaption = syncedLine;
-        const effectiveCaptionSecondary =
-          selectedHookVariant?.captionSecondary ??
-          (item.captionSecondary?.trim() || undefined);
-        const effectiveVoiceover = syncedLine;
-
-        const wordCount = effectiveVoiceover.split(/\s+/).filter(Boolean).length;
-        const estimatedDur = Math.max(
-          5,
-          Math.min(12, Math.round(wordCount * 0.5)),
-        );
-        const startStr = `0:${String(elapsedSec).padStart(2, '0')}`;
-        elapsedSec += estimatedDur;
-        const endStr = `0:${String(elapsedSec).padStart(2, '0')}`;
-        const visualPlan = deriveSceneVisualPlan({
-          topic: nextTitle,
-          title: item.title,
-          caption: effectiveCaption,
-          voiceover: effectiveVoiceover,
-          category,
-          sceneIndex: idx,
-          explicitSetting: item.setting,
-          explicitPose: item.pose,
-          explicitProp: item.prop,
-          explicitCompanion: item.companion,
-          explicitMood: item.mood,
-        });
-        const imageDataUrl = renderSketchFrameDataUrl({
-          sceneId: sceneNum,
-          setting: visualPlan.setting,
-          pose: visualPlan.pose,
-          prop: visualPlan.prop,
-          companion: visualPlan.companion,
-          mood: visualPlan.mood,
-          category,
-          density: 'dynamic',
-          seedOffset: nextTitle.length * 13 + sceneNum * 31,
-        });
-
         return {
-          id: sceneNum,
-          code: `Sahne 0${sceneNum}`,
-          title: item.title,
-          timecode: `${startStr} – ${endStr}`,
-          durationSec: estimatedDur,
-          image: imageDataUrl,
-          caption: effectiveCaption,
-          captionSecondary: effectiveCaptionSecondary,
-          voiceover: effectiveVoiceover,
-          carouselHeadline: item.carouselHeadline?.trim() || undefined,
-          carouselSummary: item.carouselSummary?.trim() || undefined,
-          motionNote: item.motionNote,
-          moodColor: THEME_PALETTES[category].accentName,
-          setting: visualPlan.setting,
-          pose: visualPlan.pose,
-          prop: visualPlan.prop,
-          companion: visualPlan.companion,
-          mood: visualPlan.mood,
+          item,
+          syncedLine,
+          captionSecondary:
+            selectedHookVariant?.captionSecondary ??
+            (item.captionSecondary?.trim() || undefined),
         };
       });
+
+      const autoCategory = inferThemeCategoryFromContent({
+        topic: `${nextTitle} ${cleanTopic}`,
+        scenes: preparedSceneInputs.map((entry) => ({
+          title: entry.item.title,
+          caption: entry.syncedLine,
+          voiceover: entry.syncedLine,
+        })),
+        explicitCategory:
+          typeof scriptData.suggestedCategory === 'string'
+            ? scriptData.suggestedCategory
+            : undefined,
+        fallback: category,
+      });
+
+      const storyVisualPlans = deriveStoryVisualPlans({
+        topic: `${nextTitle} ${cleanTopic}`,
+        category: autoCategory,
+        scenes: preparedSceneInputs.map((entry) => ({
+          title: entry.item.title,
+          caption: entry.syncedLine,
+          voiceover: entry.syncedLine,
+          setting: entry.item.setting,
+          pose: entry.item.pose,
+          prop: entry.item.prop,
+          companion: entry.item.companion,
+          mood: entry.item.mood,
+        })),
+      });
+
+      let elapsedSec = 0;
+      const builtScenes: StoryScene[] = preparedSceneInputs.map(
+        ({item, syncedLine, captionSecondary}, idx) => {
+          const sceneNum = idx + 1;
+          const wordCount = syncedLine.split(/\s+/).filter(Boolean).length;
+          const estimatedDur = Math.max(
+            5,
+            Math.min(12, Math.round(wordCount * 0.5)),
+          );
+          const startStr = `0:${String(elapsedSec).padStart(2, '0')}`;
+          elapsedSec += estimatedDur;
+          const endStr = `0:${String(elapsedSec).padStart(2, '0')}`;
+          const visualPlan = storyVisualPlans[idx];
+          const imageDataUrl = renderSketchFrameDataUrl({
+            sceneId: sceneNum,
+            setting: visualPlan.setting,
+            pose: visualPlan.pose,
+            prop: visualPlan.prop,
+            companion: visualPlan.companion,
+            mood: visualPlan.mood,
+            category: autoCategory,
+            density: 'dynamic',
+            seedOffset: nextTitle.length * 13 + sceneNum * 31,
+          });
+
+          return {
+            id: sceneNum,
+            code: `Sahne 0${sceneNum}`,
+            title: item.title,
+            timecode: `${startStr} – ${endStr}`,
+            durationSec: estimatedDur,
+            image: imageDataUrl,
+            caption: syncedLine,
+            captionSecondary,
+            voiceover: syncedLine,
+            carouselHeadline: item.carouselHeadline?.trim() || undefined,
+            carouselSummary: item.carouselSummary?.trim() || undefined,
+            motionNote: item.motionNote,
+            moodColor: THEME_PALETTES[autoCategory].accentName,
+            setting: visualPlan.setting,
+            pose: visualPlan.pose,
+            prop: visualPlan.prop,
+            companion: visualPlan.companion,
+            mood: visualPlan.mood,
+          };
+        },
+      );
 
       const parsedSocialCopy =
         scriptData.socialCopy && typeof scriptData.socialCopy === 'object'
           ? (scriptData.socialCopy as AiSocialCopyPayload)
           : null;
 
+      setCategory(autoCategory);
       setVideoTitle(nextTitle);
       setVideoSubtitle(
         typeof scriptData.subtitle === 'string'
@@ -3382,17 +3322,51 @@ export default function App() {
       const chosen = sourceHooks?.[nextStyle];
       if (!chosen) return;
 
+      const nextLine = (chosen.voiceover || chosen.caption).trim();
+      const effectiveTopic = videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC;
+
       setScenes((prev) =>
-        prev.map((sc, idx) =>
-          idx === 0
-            ? {
-                ...sc,
-                caption: chosen.voiceover || chosen.caption,
-                captionSecondary: chosen.captionSecondary,
-                voiceover: chosen.voiceover || chosen.caption,
-              }
-            : sc,
-        ),
+        prev.map((sc, idx) => {
+          if (idx !== 0) return sc;
+          const otherProps = new Set(
+            prev
+              .slice(1)
+              .map((s) => s.prop)
+              .filter((p): p is string => Boolean(p)),
+          );
+          const nextPlan = deriveSceneVisualPlan({
+            topic: effectiveTopic,
+            title: sc.title,
+            caption: nextLine,
+            voiceover: nextLine,
+            category,
+            sceneIndex: 0,
+            avoidProps: otherProps,
+            avoidSetting: prev[1]?.setting,
+          });
+          return {
+            ...sc,
+            caption: nextLine,
+            captionSecondary: chosen.captionSecondary,
+            voiceover: nextLine,
+            setting: nextPlan.setting,
+            pose: nextPlan.pose,
+            prop: nextPlan.prop,
+            companion: nextPlan.companion,
+            mood: nextPlan.mood,
+            image: renderSketchFrameDataUrl({
+              sceneId: sc.id,
+              setting: nextPlan.setting,
+              pose: nextPlan.pose,
+              prop: nextPlan.prop,
+              companion: nextPlan.companion,
+              mood: nextPlan.mood,
+              category,
+              density: 'dynamic',
+              seedOffset: effectiveTopic.length * 13 + sc.id * 31,
+            }),
+          };
+        }),
       );
       setSceneAudios((prev) => {
         if (!prev[1]) return prev;
@@ -3407,7 +3381,7 @@ export default function App() {
         return next;
       });
     },
-    [topicHooks],
+    [category, topicHooks, topicInput, videoTitle],
   );
 
   const handleRewriteCarouselAngle = async () => {
@@ -3661,6 +3635,26 @@ export default function App() {
       attachedScriptFile?.name.replace(/\.[^.]+$/, '') ||
       grouped[0].split(/\s+/).slice(0, 5).join(' ');
 
+    const autoCategory = inferThemeCategoryFromContent({
+      topic: nextTitle,
+      scenes: grouped.map((voiceLine, idx) => ({
+        title: sceneTitles[idx],
+        caption: voiceLine,
+        voiceover: voiceLine,
+      })),
+      fallback: category,
+    });
+
+    const storyPlans = deriveStoryVisualPlans({
+      topic: nextTitle,
+      category: autoCategory,
+      scenes: grouped.map((voiceLine, idx) => ({
+        title: sceneTitles[idx],
+        caption: voiceLine,
+        voiceover: voiceLine,
+      })),
+    });
+
     let elapsedSec = 0;
     const builtScenes: StoryScene[] = grouped.map((voiceLine, idx) => {
       const sceneNum = idx + 1;
@@ -3672,14 +3666,7 @@ export default function App() {
       elapsedSec += estimatedDur;
       const endStr = `0:${String(elapsedSec).padStart(2, '0')}`;
 
-      const visualPlan = deriveSceneVisualPlan({
-        topic: nextTitle,
-        title: sceneTitles[idx],
-        caption: voiceLine,
-        voiceover: voiceLine,
-        category,
-        sceneIndex: idx,
-      });
+      const visualPlan = storyPlans[idx];
 
       const imageDataUrl = renderSketchFrameDataUrl({
         sceneId: sceneNum,
@@ -3688,7 +3675,7 @@ export default function App() {
         prop: visualPlan.prop,
         companion: visualPlan.companion,
         mood: visualPlan.mood,
-        category,
+        category: autoCategory,
         density: 'dynamic',
         seedOffset: nextTitle.length * 13 + sceneNum * 31,
       });
@@ -3703,7 +3690,7 @@ export default function App() {
         caption: voiceLine,
         voiceover: voiceLine,
         motionNote: 'Yavaş dikey zoom-in ve yumuşak kâğıt dokusu geçişi.',
-        moodColor: THEME_PALETTES[category].accentName,
+        moodColor: THEME_PALETTES[autoCategory].accentName,
         setting: visualPlan.setting,
         pose: visualPlan.pose,
         prop: visualPlan.prop,
@@ -3716,6 +3703,7 @@ export default function App() {
       caption: builtScenes[0]?.voiceover ?? nextTitle,
       voiceover: builtScenes[0]?.voiceover ?? rawSource,
     };
+    setCategory(autoCategory);
     setScriptError(null);
     setVideoTitle(nextTitle);
     setScenes(builtScenes);
@@ -7039,6 +7027,11 @@ export default function App() {
         voiceover?: string;
         carouselHeadline?: string;
         carouselSummary?: string;
+        setting?: string;
+        pose?: string;
+        prop?: string;
+        companion?: boolean;
+        mood?: string;
         error?: string;
       }>(res, 'Sahne yeniden yazılamadı.');
 
@@ -7054,22 +7047,63 @@ export default function App() {
       const nextTitle = String(data.title ?? '').trim();
       const nextCarouselHeadline = String(data.carouselHeadline ?? '').trim();
       const nextCarouselSummary = String(data.carouselSummary ?? '').trim();
+      const effectiveTopic = videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC;
 
       setScenes((prev) => {
         let elapsedSec = 0;
-        return prev.map((s) => {
-          const updated =
-            s.id !== sceneId
-              ? s
-              : {
-                  ...s,
-                  title: nextTitle || s.title,
-                  caption: nextLine,
-                  voiceover: nextLine,
-                  captionSecondary: nextSecondary,
-                  carouselHeadline: nextCarouselHeadline || s.carouselHeadline,
-                  carouselSummary: nextCarouselSummary || s.carouselSummary,
-                };
+        return prev.map((s, idx) => {
+          let updated = s;
+          if (s.id === sceneId) {
+            const otherProps = new Set(
+              prev
+                .filter((other) => other.id !== sceneId)
+                .map((other) => other.prop)
+                .filter((p): p is string => Boolean(p)),
+            );
+            const prevSetting = idx > 0 ? prev[idx - 1]?.setting : undefined;
+            const prevPose = idx > 0 ? prev[idx - 1]?.pose : undefined;
+            const visualPlan = deriveSceneVisualPlan({
+              topic: effectiveTopic,
+              title: nextTitle || s.title,
+              caption: nextLine,
+              voiceover: nextLine,
+              category,
+              sceneIndex: idx,
+              explicitSetting: data.setting,
+              explicitPose: data.pose,
+              explicitProp: data.prop,
+              explicitCompanion: data.companion,
+              explicitMood: data.mood,
+              avoidProps: otherProps,
+              avoidSetting: prevSetting,
+              avoidPose: prevPose,
+            });
+            updated = {
+              ...s,
+              title: nextTitle || s.title,
+              caption: nextLine,
+              voiceover: nextLine,
+              captionSecondary: nextSecondary,
+              carouselHeadline: nextCarouselHeadline || s.carouselHeadline,
+              carouselSummary: nextCarouselSummary || s.carouselSummary,
+              setting: visualPlan.setting,
+              pose: visualPlan.pose,
+              prop: visualPlan.prop,
+              companion: visualPlan.companion,
+              mood: visualPlan.mood,
+              image: renderSketchFrameDataUrl({
+                sceneId: s.id,
+                setting: visualPlan.setting,
+                pose: visualPlan.pose,
+                prop: visualPlan.prop,
+                companion: visualPlan.companion,
+                mood: visualPlan.mood,
+                category,
+                density: 'dynamic',
+                seedOffset: effectiveTopic.length * 13 + s.id * 31,
+              }),
+            };
+          }
           const words = (updated.voiceover || updated.caption)
             .trim()
             .split(/\s+/)
@@ -7121,19 +7155,58 @@ export default function App() {
     field: 'caption' | 'captionSecondary' | 'voiceover',
     value: string,
   ) => {
+    const effectiveTopic = videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC;
     setScenes((prev) => {
       let elapsedSec = 0;
-      return prev.map((s) => {
-        const nextScene =
-          s.id !== sceneId
-            ? s
-            : field === 'captionSecondary'
-              ? {...s, captionSecondary: value}
-              : {...s, caption: value, voiceover: value};
-
+      return prev.map((s, idx) => {
         if (field === 'captionSecondary') {
-          return nextScene;
+          return s.id !== sceneId ? s : {...s, captionSecondary: value};
         }
+
+        let nextScene = s;
+        if (s.id === sceneId) {
+          const otherProps = new Set(
+            prev
+              .filter((other) => other.id !== sceneId)
+              .map((other) => other.prop)
+              .filter((p): p is string => Boolean(p)),
+          );
+          const prevSetting = idx > 0 ? prev[idx - 1]?.setting : undefined;
+          const prevPose = idx > 0 ? prev[idx - 1]?.pose : undefined;
+          const visualPlan = deriveSceneVisualPlan({
+            topic: effectiveTopic,
+            title: s.title,
+            caption: value,
+            voiceover: value,
+            category,
+            sceneIndex: idx,
+            avoidProps: otherProps,
+            avoidSetting: prevSetting,
+            avoidPose: prevPose,
+          });
+          nextScene = {
+            ...s,
+            caption: value,
+            voiceover: value,
+            setting: visualPlan.setting,
+            pose: visualPlan.pose,
+            prop: visualPlan.prop,
+            companion: visualPlan.companion,
+            mood: visualPlan.mood,
+            image: renderSketchFrameDataUrl({
+              sceneId: s.id,
+              setting: visualPlan.setting,
+              pose: visualPlan.pose,
+              prop: visualPlan.prop,
+              companion: visualPlan.companion,
+              mood: visualPlan.mood,
+              category,
+              density: 'dynamic',
+              seedOffset: effectiveTopic.length * 13 + s.id * 31,
+            }),
+          };
+        }
+
         const words = (nextScene.voiceover || nextScene.caption)
           .trim()
           .split(/\s+/)
@@ -8468,61 +8541,28 @@ export default function App() {
 
                 {wizardStep === 2 && (
                   <div className="space-y-5">
-                    <div className="rounded-xl border border-stone-200/80 bg-[#FAF7F0] px-3.5 py-2.5 text-xs text-stone-600">
-                      <span className="font-semibold text-stone-900">
-                        Onaylanan Senaryo:
-                      </span>{' '}
-                      {videoTitle} ({scenes.length} sahne)
-                    </div>
-
-                    {/* Kategori ve Renk Atmosferi */}
-                    <div>
-                      <p className="text-sm font-semibold text-stone-900">
-                        Kategori ve Renk Atmosferi
-                      </p>
-                      <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        {(Object.keys(THEME_PALETTES) as ThemeCategory[]).map(
-                          (catKey) => {
-                            const pal = THEME_PALETTES[catKey];
-                            const selected = category === catKey;
-                            return (
-                              <button
-                                key={catKey}
-                                type="button"
-                                onClick={() => {
-                                  setCategory(catKey);
-                                  rerenderFramesWithVisuals(
-                                    catKey,
-                                    visualDensity,
-                                  );
-                                }}
-                                className={`flex items-center justify-between gap-3 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
-                                  selected
-                                    ? 'border-stone-900 bg-stone-50 text-stone-950'
-                                    : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
-                                }`}
-                              >
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <span
-                                    className="h-5 w-5 rounded-md border border-stone-300 shrink-0"
-                                    style={{backgroundColor: pal.accentHex}}
-                                  />
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-semibold truncate">
-                                      {pal.label}
-                                    </p>
-                                    <p className="text-[11px] text-stone-500 truncate">
-                                      {pal.accentName}
-                                    </p>
-                                  </div>
-                                </div>
-                                {selected && (
-                                  <Check className="h-3.5 w-3.5 text-stone-900 shrink-0" />
-                                )}
-                              </button>
-                            );
-                          },
-                        )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-[#FAF7F0] px-3.5 py-2.5 text-xs text-stone-600">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-stone-900">
+                          Onaylanan Senaryo:
+                        </span>{' '}
+                        {videoTitle} ({scenes.length} sahne)
+                      </div>
+                      <div className="inline-flex items-center gap-2 text-[11px] font-medium text-stone-700 shrink-0">
+                        <span
+                          className="h-3.5 w-3.5 rounded-sm border border-stone-300 shrink-0"
+                          style={{
+                            backgroundColor:
+                              THEME_PALETTES[category].accentHex,
+                          }}
+                        />
+                        <span>
+                          Otomatik Atmosfer:{' '}
+                          <strong className="font-semibold text-stone-900">
+                            {THEME_PALETTES[category].label}
+                          </strong>{' '}
+                          · {THEME_PALETTES[category].accentName}
+                        </span>
                       </div>
                     </div>
 
@@ -8534,7 +8574,7 @@ export default function App() {
                             Giriş Kancası (Hook) — Konuyla Bağlantılı Açılış
                           </p>
                           <p className="text-[11px] text-stone-500">
-                            Seçtiğin kanca Sahne 1’i anında günceller ve Sahne 2’ye doğal bağlanır.
+                            Seçtiğin kanca Sahne 1’i ve görselini anında günceller, Sahne 2’ye doğal bağlanır.
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -8640,62 +8680,38 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Senaryoya ve Konuya Özel Seçilebilir & Özelleştirilebilir Dinamik Sahne Akışı */}
+                    {/* Sahne Bazlı Otomatik Çöp Adam Görsel & Animasyon Akışı (Salt Önizleme) */}
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-sm font-semibold text-stone-900">
-                            Senaryoya Özel Dinamik Sahne Akışı
+                            Sahneye Göre Otomatik Çöp Adam Akışı
                           </p>
                           <p className="text-[11px] text-stone-500">
-                            Farklı bir görsel akış seçebilir veya aşağıdan her sahnenin mekânını, sembolünü ve figürünü tek tek değiştirebilirsin.
+                            Her sahnenin mekânı, karakter pozu, sembolü ve renk atmosferi metne göre otomatik eşleştirildi. Önizlemek için sahneye dokunabilirsin.
                           </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => handleApplySceneFlowPreset('auto')}
+                          onClick={() =>
+                            rerenderFramesWithVisuals(undefined, 'dynamic', true)
+                          }
                           className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-800 hover:border-amber-700 hover:bg-amber-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
                           <RefreshCw className="h-3 w-3 text-amber-800" />
-                          <span>Senaryodan Otomatik Kur</span>
+                          <span>Görselleri Metinden Yenile</span>
                         </button>
                       </div>
 
-                      {/* Selectable Scene Flow Directions */}
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {SCENE_FLOW_PRESETS.map((flow) => {
-                          const isFlowActive = activeSceneFlowId === flow.id;
-                          return (
-                            <button
-                              key={flow.id}
-                              type="button"
-                              onClick={() => handleApplySceneFlowPreset(flow.id)}
-                              title={flow.description}
-                              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                                isFlowActive
-                                  ? 'border-stone-900 bg-stone-900 text-white'
-                                  : 'border-stone-200 bg-[#FAF7F0] text-stone-700 hover:border-amber-700 hover:bg-amber-50'
-                              }`}
-                            >
-                              {flow.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* 5 Visual Scene Cards */}
+                      {/* 5 Auto-Generated Visual Scene Preview Cards */}
                       <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
                         {dynamicSceneCards.map(({scene, plan, thumbnail}, idx) => {
-                          const selected =
-                            step2EditAllScenes || idx === activeStep2SceneIndex;
+                          const selected = idx === activeStep2SceneIndex;
                           return (
                             <button
                               key={scene.id}
                               type="button"
-                              onClick={() => {
-                                setStep2EditAllScenes(false);
-                                setActiveStep2SceneIndex(idx);
-                              }}
+                              onClick={() => setActiveStep2SceneIndex(idx)}
                               className={`flex flex-col overflow-hidden rounded-xl border text-left transition-colors cursor-pointer ${
                                 selected
                                   ? 'border-amber-700 ring-1 ring-amber-700/40 bg-amber-50/40 text-stone-950'
@@ -8733,240 +8749,13 @@ export default function App() {
                                     selected ? 'text-amber-800' : 'text-stone-400'
                                   }`}
                                 >
-                                  {step2EditAllScenes
-                                    ? 'Toplu Seçili'
-                                    : selected
-                                      ? 'Düzenleniyor'
-                                      : 'Seç & Düzenle'}
+                                  {selected ? 'Canlı Önizleniyor' : 'Önizle'}
                                 </span>
                               </div>
                             </button>
                           );
                         })}
                       </div>
-
-                      {/* All-Scenes + Per-Scene Inline Customizer */}
-                      {dynamicSceneCards[activeStep2SceneIndex] && (() => {
-                        const activeCard = dynamicSceneCards[activeStep2SceneIndex];
-                        const editTarget: number | 'all' = step2EditAllScenes
-                          ? 'all'
-                          : activeStep2SceneIndex;
-                        const recommendedProps = getRecommendedPropsForScene({
-                          topic: videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC,
-                          title: step2EditAllScenes
-                            ? scenes.map((s) => s.title).join(' ')
-                            : activeCard.scene.title,
-                          caption: step2EditAllScenes
-                            ? scenes.map((s) => s.caption).join(' ')
-                            : activeCard.scene.caption,
-                          voiceover: step2EditAllScenes
-                            ? scenes.map((s) => s.voiceover).join(' ')
-                            : activeCard.scene.voiceover,
-                          category,
-                          sceneIndex: activeStep2SceneIndex,
-                        });
-                        const recommendedSet = new Set(
-                          recommendedProps.map((r) => r.prop),
-                        );
-                        return (
-                          <div className="mt-3 rounded-xl border border-stone-200 bg-[#FAF7F0] p-3.5">
-                            {/* Scope Selector: Tümü (5 Sahne) first, then Sahne 01 .. Sahne 05 */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200/80 pb-2.5">
-                              <div className="flex flex-wrap items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setStep2EditAllScenes(true)}
-                                  className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                                    step2EditAllScenes
-                                      ? 'border-stone-900 bg-stone-900 text-white'
-                                      : 'border-stone-300 bg-white text-stone-700 hover:border-amber-700'
-                                  }`}
-                                >
-                                  Tümü (5 Sahne)
-                                </button>
-                                {dynamicSceneCards.map(({scene}, sIdx) => {
-                                  const isSingleActive =
-                                    !step2EditAllScenes &&
-                                    sIdx === activeStep2SceneIndex;
-                                  return (
-                                    <button
-                                      key={scene.id}
-                                      type="button"
-                                      onClick={() => {
-                                        setStep2EditAllScenes(false);
-                                        setActiveStep2SceneIndex(sIdx);
-                                      }}
-                                      className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                                        isSingleActive
-                                          ? 'border-amber-700 bg-amber-100 text-amber-950'
-                                          : 'border-stone-200 bg-white text-stone-600 hover:border-stone-400'
-                                      }`}
-                                    >
-                                      {scene.code}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdateSingleSceneVisual(editTarget, {
-                                    companion: !activeCard.plan.companion,
-                                  })
-                                }
-                                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                                  activeCard.plan.companion
-                                    ? 'border-amber-700 bg-amber-100 text-amber-950'
-                                    : 'border-stone-300 bg-white text-stone-700 hover:border-stone-500'
-                                }`}
-                              >
-                                {activeCard.plan.companion
-                                  ? '2 Figür (Karşılıklı) Açık'
-                                  : 'Tek Figür · 2. Figür Ekle'}
-                              </button>
-                            </div>
-
-                            <p className="mt-2.5 text-xs font-semibold text-stone-900">
-                              {step2EditAllScenes ? (
-                                <>
-                                  Tüm Sahneleri Toplu Özelleştir —{' '}
-                                  <span className="font-normal text-stone-600">
-                                    Yaptığın değişiklik 5 sahnenin tamamına uygulanır
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  {activeCard.scene.code} Görselini Özelleştir —{' '}
-                                  <span className="font-normal text-stone-600">
-                                    {activeCard.scene.title}
-                                  </span>
-                                </>
-                              )}
-                            </p>
-
-                            <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                              <label className="block">
-                                <span className="text-[10px] font-medium text-stone-600">
-                                  Sahne Mekânı
-                                </span>
-                                <select
-                                  aria-label="Seçili sahne mekânı"
-                                  value={activeCard.plan.setting}
-                                  onChange={(e) =>
-                                    handleUpdateSingleSceneVisual(editTarget, {
-                                      setting: e.target.value as SceneSetting,
-                                    })
-                                  }
-                                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-amber-700 focus:outline-none"
-                                >
-                                  {(
-                                    Object.entries(SCENE_SETTING_LABELS) as Array<
-                                      [SceneSetting, string]
-                                    >
-                                  ).map(([val, lbl]) => (
-                                    <option key={val} value={val}>
-                                      {lbl}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-
-                              <label className="block">
-                                <span className="text-[10px] font-medium text-stone-600">
-                                  Sembol / Obje
-                                </span>
-                                <select
-                                  aria-label="Seçili sahne sembolü"
-                                  value={activeCard.plan.prop}
-                                  onChange={(e) =>
-                                    handleUpdateSingleSceneVisual(editTarget, {
-                                      prop: e.target.value,
-                                    })
-                                  }
-                                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-amber-700 focus:outline-none"
-                                >
-                                  <optgroup label="Senaryoya Önerilen Semboller">
-                                    {recommendedProps.map((rec) => (
-                                      <option key={rec.prop} value={rec.prop}>
-                                        ★ {rec.label}
-                                      </option>
-                                    ))}
-                                  </optgroup>
-                                  <optgroup label="Diğer Semboller">
-                                    {Object.entries(SCENE_PROP_LABELS)
-                                      .filter(([val]) => !recommendedSet.has(val))
-                                      .map(([val, lbl]) => (
-                                        <option key={val} value={val}>
-                                          {lbl}
-                                        </option>
-                                      ))}
-                                  </optgroup>
-                                </select>
-                              </label>
-
-                              <label className="block">
-                                <span className="text-[10px] font-medium text-stone-600">
-                                  Karakter Pozu
-                                </span>
-                                <select
-                                  aria-label="Seçili sahne karakter pozu"
-                                  value={activeCard.plan.pose}
-                                  onChange={(e) =>
-                                    handleUpdateSingleSceneVisual(editTarget, {
-                                      pose: e.target.value,
-                                    })
-                                  }
-                                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-amber-700 focus:outline-none"
-                                >
-                                  {Object.entries(SCENE_POSE_LABELS).map(
-                                    ([val, lbl]) => (
-                                      <option key={val} value={val}>
-                                        {lbl}
-                                      </option>
-                                    ),
-                                  )}
-                                </select>
-                              </label>
-                            </div>
-
-                            {/* Scenario-linked Recommended Symbol Quick Picks */}
-                            <div className="mt-2.5 border-t border-stone-200/70 pt-2.5">
-                              <p className="text-[10px] font-medium text-stone-500">
-                                Senaryoya göre önerilen semboller:
-                              </p>
-                              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                {recommendedProps.map((rec) => {
-                                  const isActiveProp =
-                                    activeCard.plan.prop === rec.prop;
-                                  return (
-                                    <button
-                                      key={rec.prop}
-                                      type="button"
-                                      title={rec.reason}
-                                      onClick={() =>
-                                        handleUpdateSingleSceneVisual(editTarget, {
-                                          prop: rec.prop,
-                                        })
-                                      }
-                                      className={`rounded-md border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
-                                        isActiveProp
-                                          ? 'border-amber-700 bg-amber-100 font-semibold text-amber-950'
-                                          : 'border-stone-200 bg-white text-stone-700 hover:border-amber-700/70'
-                                      }`}
-                                    >
-                                      {rec.label}
-                                      <span className="ml-1 text-[10px] text-stone-400">
-                                        · {rec.reason}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })()}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-4">

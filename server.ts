@@ -88,6 +88,7 @@ import {
   NARRATIVE_COHERENCE_RULES,
   RETENTION_ESCALATION_RULES,
   SCRIPT_PROMPT_VERSION,
+  VISUAL_STAGING_PROMPT_RULES,
   buildAllHookOptionsInstructions,
   buildHookStyleInstruction,
   buildSceneRevisionContinuityRule,
@@ -1042,11 +1043,7 @@ async function startServer() {
         '- hookOptions içindeki seçili style ("' +
           hookStyle +
           '") ile Sahne 1 aynı olmalı; kullanıcı başka bir kancaya geçtiğinde Sahne 1 sorunsuzca Sahne 2 ile gerilimli bir bağ kurabilmeli. Her hookOption 10–14 kelimelik 1–2 keskin cümle olsun; ilk 3–6 kelime akışı anında durdursun.',
-        '- "setting" alanı her sahnenin konusuna göre değişmeli (5 sahne boyunca çeşitlilik sağla): minimal_paper, tea_room, mountain_path, arch_study, city_dusk, quiet_water, misty_forest.',
-        '- "pose" alanı şu değerlerden biri olmalı: standing_holding, sitting_looking, kneeling_mending, desk_creating, walking_contemplating, looking_up_light.',
-        '- "prop" alanı sahnenin sembolik objesi olarak şu değerlerden biri olmalı: bowl_whole, bowl_broken, bowl_gold, boulder_hill, lantern_light, sun_leaves, mirror_reflection, book_pages, hourglass, flower_bloom, tea_bowl, candle_flame, phone_glow, bridge_path, compass_needle, lighthouse_beam, balance_scale, key_threshold, paper_boat, mask_truth, mountain_flag, heart_thread.',
-        '- "companion" alanı: sahnede iki kişi (sohbet, ilişki, çay seremonisi, empati) varsa true, tek karakter ise false olmalı.',
-        '- "mood" alanı sahnenin duygusuna göre: quiet, tense, melancholic veya luminous olmalı.',
+        VISUAL_STAGING_PROMPT_RULES,
       ]
         .filter(Boolean)
         .join('\n');
@@ -1077,6 +1074,11 @@ async function startServer() {
             subtitle: {
               type: Type.STRING,
               description: 'Duygusal, vurucu 4-8 kelimelik kısa kapak alt başlığı.',
+            },
+            suggestedCategory: {
+              type: Type.STRING,
+              description:
+                'Konu ve senaryoya en uygun otomatik renk atmosferi/tema kategorisi (filozof, stoacilik, varolus, psikoloji, sosyal_deneyler, iliskiler, yalnizlik, aile, hayat_dersi, japon, dogu, tarih).',
             },
             socialCopy: {
               type: Type.OBJECT,
@@ -1160,6 +1162,7 @@ async function startServer() {
           required: [
             'videoTitle',
             'subtitle',
+            'suggestedCategory',
             'socialCopy',
             'hookOptions',
             'scenes',
@@ -1385,6 +1388,8 @@ async function startServer() {
         '- SOMUT AYNA: Soyut vaaz verme; izleyicinin ("sen") gerçek hayatındaki somut bir alışkanlığına, çelişkisine veya sessiz acısına anlaşılır biçimde dokun.',
         '- "title": Konuya ve yeni sahneye özgü 2–4 kelimelik edebi başlık (teknik etiket YAZMA).',
         '- "carouselHeadline": 2–4 kelimelik keskin kart başlığı; "carouselSummary": 8–15 kelimelik, dış sesin kopyası olmayan tek nefeslik vurucu kart cümlesi.',
+        VISUAL_STAGING_PROMPT_RULES,
+        '- ÖNEMLİ: Bu yeni yazdığın sahne metnine birebir uyan "setting", "pose", "prop", "companion" ve "mood" görsel alanlarını da mutlaka döndür.',
       ]
         .filter(Boolean)
         .join('\n');
@@ -1402,6 +1407,11 @@ async function startServer() {
               voiceover: {type: Type.STRING},
               carouselHeadline: {type: Type.STRING},
               carouselSummary: {type: Type.STRING},
+              setting: {type: Type.STRING},
+              pose: {type: Type.STRING},
+              prop: {type: Type.STRING},
+              companion: {type: Type.BOOLEAN},
+              mood: {type: Type.STRING},
             },
             required: [
               'title',
@@ -1410,6 +1420,11 @@ async function startServer() {
               'voiceover',
               'carouselHeadline',
               'carouselSummary',
+              'setting',
+              'pose',
+              'prop',
+              'companion',
+              'mood',
             ],
           },
         },
@@ -1441,6 +1456,11 @@ async function startServer() {
         voiceover: synced,
         carouselHeadline: String(parsed.carouselHeadline ?? '').trim(),
         carouselSummary: String(parsed.carouselSummary ?? '').trim(),
+        setting: typeof parsed.setting === 'string' ? parsed.setting.trim() : undefined,
+        pose: typeof parsed.pose === 'string' ? parsed.pose.trim() : undefined,
+        prop: typeof parsed.prop === 'string' ? parsed.prop.trim() : undefined,
+        companion: typeof parsed.companion === 'boolean' ? parsed.companion : undefined,
+        mood: typeof parsed.mood === 'string' ? parsed.mood.trim() : undefined,
       });
 
       res.json(normalized);

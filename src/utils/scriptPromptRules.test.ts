@@ -5,14 +5,27 @@ import {
   NARRATIVE_COHERENCE_RULES,
   RETENTION_ESCALATION_RULES,
   SCRIPT_PROMPT_VERSION,
+  VISUAL_STAGING_PROMPT_RULES,
   buildAllHookOptionsInstructions,
   buildHookStyleInstruction,
   buildSceneRevisionContinuityRule,
   buildSceneRoleRule,
 } from './scriptPromptRules.ts';
 
-test('SCRIPT_PROMPT_VERSION is bumped past v11 to invalidate legacy cached scripts', () => {
-  assert.ok(SCRIPT_PROMPT_VERSION >= 12);
+test('SCRIPT_PROMPT_VERSION is bumped past v12 to invalidate legacy cached scripts', () => {
+  assert.ok(SCRIPT_PROMPT_VERSION >= 13);
+});
+
+test('VISUAL_STAGING_PROMPT_RULES covers automatic suggestedCategory, new settings/poses/props, and Kintsugi bowl guard', () => {
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /suggestedCategory/);
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /rainy_window/);
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /open_threshold/);
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /sitting_hunched/);
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /arms_open_release/);
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /thought_tangle/);
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /umbrella_rain/);
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /open_bird/);
+  assert.match(VISUAL_STAGING_PROMPT_RULES, /KATI KURAL/);
 });
 
 test('NARRATIVE_COHERENCE_RULES enforces single-thread logic, cause-effect flow, and natural spoken Turkish', () => {

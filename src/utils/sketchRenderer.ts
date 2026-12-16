@@ -5,7 +5,11 @@
  */
 
 import type {SceneMood, SceneSetting} from './sceneVisuals';
-import type {FaceParams} from './characterEmotion';
+import {
+  getFaceParams,
+  inferSceneEmotion,
+  type FaceParams,
+} from './characterEmotion';
 import {getVisualZoneMinTopY, REELS_FRAME_LAYOUT} from './frameLayout';
 
 /**
@@ -332,6 +336,86 @@ function drawInkFoot(
   ctx.restore();
 }
 
+/**
+ * Analytical 2-bone Inverse Kinematics solver so knees and elbows maintain consistent
+ * anatomical bone lengths without rubber-band stretching or crooked bends.
+ */
+function solveTwoBoneIK(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  len1: number,
+  len2: number,
+  bendSign: 1 | -1,
+): {x: number; y: number} {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const rawDist = Math.hypot(dx, dy) || 0.001;
+  const minDist = Math.abs(len1 - len2) + 1;
+  const maxDist = len1 + len2 - 0.6;
+  const d = Math.max(minDist, Math.min(maxDist, rawDist));
+
+  const cosA = Math.max(
+    -1,
+    Math.min(1, (len1 * len1 + d * d - len2 * len2) / (2 * len1 * d)),
+  );
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+
+  const ux = dx / rawDist;
+  const uy = dy / rawDist;
+  const px = -uy * bendSign;
+  const py = ux * bendSign;
+
+  return {
+    x: x1 + (ux * cosA + px * sinA) * len1,
+    y: y1 + (uy * cosA + py * sinA) * len1,
+  };
+}
+
+/**
+ * Delicate rounded fountain-pen hand/wrist tip so arms feel gentle and complete.
+ */
+function drawInkHand(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angleRad: number,
+  strokeRgb = '24, 24, 27',
+  fillBg = '#F4EDE0',
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angleRad);
+  ctx.fillStyle = fillBg;
+  ctx.strokeStyle = `rgba(${strokeRgb}, 0.9)`;
+  ctx.lineWidth = 1.65;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 3.6, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Smooth natural blink closure factor (0 = fully open, 1 = fully closed) with gentle ease-in/out
+ * and an occasional soft double-blink so eyes feel alive rather than snapping on/off.
+ */
+function computeSmoothBlink(timeSec: number, phaseOffset = 0): number {
+  if (timeSec <= 0) return 0;
+  const t = (timeSec + phaseOffset) % 3.85;
+  // Primary blink at 3.50..3.70s
+  if (t >= 3.5 && t <= 3.7) {
+    return Math.sin(((t - 3.5) / 0.2) * Math.PI);
+  }
+  // Occasional softer secondary blink every ~7.7s
+  const longT = (timeSec + phaseOffset) % 7.7;
+  if (longT >= 3.76 && longT <= 3.92) {
+    return Math.sin(((longT - 3.76) / 0.16) * Math.PI) * 0.9;
+  }
+  return 0;
+}
+
 function drawGroundSketchTicks(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -441,7 +525,8 @@ function drawSketchbookTunic(
 }
 
 /**
- * Eyes, brows, mouth and a tear drawn from the scene's feeling, in the same small ink style.
+ * Soulful hand-inked eyes, organic curved eyebrows, expressive mouth, subtle warmth,
+ * and smooth blinking driven by the scene's emotional state.
  */
 function drawExpressiveFace(
   ctx: CanvasRenderingContext2D,
@@ -449,81 +534,190 @@ function drawExpressiveFace(
   leftEyeX: number,
   rightEyeX: number,
   eyeY: number,
-  isBlinking: boolean,
+  blinkClose: number,
   timeSec: number,
   strokeRgb: string,
   eyeHex: string,
+  fillBg: string,
+  turnBias = 0,
 ) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Subtle horizontal glance micro-life (anxious glances lightly; reflective drifts gently)
+  const microGazeX =
+    timeSec > 0
+      ? face.tremble > 0.25
+        ? Math.sin(timeSec * 4.2) * 1.1
+        : Math.sin(timeSec * 0.85) * 0.55
+      : 0;
+
+  // Soft watercolor cheek warmth when serene or hopeful
+  if (face.mouthCurve > 0.22) {
+    const blushAlpha = Math.min(0.18, (face.mouthCurve - 0.2) * 0.34);
+    ctx.fillStyle = `rgba(198, 114, 94, ${blushAlpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(leftEyeX - 2.6, eyeY + 5.2, 4.0, 2.1, 0, 0, Math.PI * 2);
+    ctx.ellipse(rightEyeX + 2.4, eyeY + 5.2, 4.0, 2.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Smooth eye openness factoring in both emotion and natural blink
+  const effectiveOpen = Math.max(0, face.eyeOpen * (1 - blinkClose));
+  const isPeacefulClosed = face.mouthCurve > 0.2 && face.browInnerLift >= -0.1;
+
+  // Slight natural 3/4 foreshortening: eye closer to turn side is a touch narrower
+  const eyeSpecs: Array<{x: number; scaleX: number; isLeft: boolean}> = [
+    {x: leftEyeX + microGazeX, scaleX: turnBias < -1.5 ? 0.88 : 1.0, isLeft: true},
+    {x: rightEyeX + microGazeX, scaleX: turnBias > 1.5 ? 0.88 : 1.0, isLeft: false},
+  ];
+
   ctx.fillStyle = eyeHex;
   ctx.strokeStyle = `rgba(${strokeRgb}, 0.92)`;
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 1.5;
 
-  // Eyes: open dots that narrow with the feeling, or closed lids
-  const open = isBlinking ? 0 : face.eyeOpen;
-  for (const ex of [leftEyeX, rightEyeX]) {
-    if (open < 0.28) {
-      // closed: a soft downward lid line (grief / quiet)
+  for (const eye of eyeSpecs) {
+    const rx = 2.65 * eye.scaleX;
+    if (effectiveOpen < 0.24) {
+      // Closed or blinking lid: gentle serene smile-arc vs tender resting downward arc
+      ctx.lineWidth = 1.65;
       ctx.beginPath();
-      ctx.moveTo(ex - 2.5, eyeY - 0.2);
-      ctx.quadraticCurveTo(ex, eyeY + 1.5, ex + 2.5, eyeY - 0.2);
+      if (isPeacefulClosed && blinkClose < 0.5) {
+        ctx.moveTo(eye.x - rx * 1.25, eyeY + 0.6);
+        ctx.quadraticCurveTo(eye.x, eyeY - 2.2, eye.x + rx * 1.25, eyeY + 0.6);
+      } else {
+        ctx.moveTo(eye.x - rx * 1.25, eyeY - 0.3);
+        ctx.quadraticCurveTo(eye.x, eyeY + 1.9, eye.x + rx * 1.25, eyeY - 0.3);
+      }
       ctx.stroke();
     } else {
+      const ry = Math.max(1.25, 3.25 * effectiveOpen);
+      const cy = eyeY + (1 - effectiveOpen) * 0.75;
+
+      // Crisp hand-inked dark pupil oval
+      ctx.fillStyle = eyeHex;
       ctx.beginPath();
-      ctx.ellipse(ex, eyeY + (1 - open) * 0.7, 2.0, Math.max(0.9, 2.4 * open), 0, 0, Math.PI * 2);
+      ctx.ellipse(eye.x, cy, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
+
+      // Tiny warm paper catchlight speck — brings instant soul & humanity to eyes
+      if (effectiveOpen > 0.38) {
+        ctx.fillStyle = fillBg;
+        ctx.beginPath();
+        ctx.arc(eye.x - rx * 0.32, cy - ry * 0.34, 0.95 * eye.scaleX, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Expressive upper eyelid contour when half-lidded (sorrow, serenity, or intense focus)
+      if (effectiveOpen < 0.78 || face.browInnerLift < -0.25) {
+        const lidSlope =
+          face.browInnerLift < -0.25
+            ? (eye.isLeft ? 1 : -1) * 1.15
+            : face.browInnerLift > 0.35
+              ? (eye.isLeft ? -1 : 1) * 0.85
+              : 0;
+        ctx.strokeStyle = `rgba(${strokeRgb}, 0.88)`;
+        ctx.lineWidth = 1.45;
+        ctx.beginPath();
+        ctx.moveTo(eye.x - rx * 1.3, cy - ry * 0.72 - lidSlope);
+        ctx.quadraticCurveTo(eye.x, cy - ry * 1.12, eye.x + rx * 1.3, cy - ry * 0.72 + lidSlope);
+        ctx.stroke();
+      }
     }
   }
 
-  // Brows: only when the feeling is clear, inner ends rise in sorrow/worry, drop in anger
-  if (Math.abs(face.browInnerLift) > 0.12 || Math.abs(face.browRaise) > 0.12) {
-    const baseY = eyeY - 5.6 - face.browRaise * 1.8;
-    ctx.lineWidth = 1.35;
+  // Organic curved eyebrows (quadraticCurveTo with natural breathing room above eyes)
+  const browVisible =
+    Math.abs(face.browInnerLift) > 0.06 ||
+    Math.abs(face.browRaise) > 0.06 ||
+    effectiveOpen < 0.65;
+  if (browVisible) {
+    const browBaseY = eyeY - 6.9 - face.browRaise * 2.0;
+    const innerLift = face.browInnerLift;
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.86)`;
+    ctx.lineWidth = 1.45;
+
+    // Left brow: outer-left -> gentle arch -> inner-right
+    const lOuterX = leftEyeX + microGazeX - 3.6;
+    const lInnerX = leftEyeX + microGazeX + 3.0;
+    const lOuterY = browBaseY + innerLift * 1.1;
+    const lInnerY = browBaseY - innerLift * 2.2;
+    const lCtrlY = (lOuterY + lInnerY) / 2 - 1.15 - Math.max(0, face.browRaise) * 0.8;
+
     ctx.beginPath();
-    // left brow: outer (left) -> inner (right)
-    ctx.moveTo(leftEyeX - 3.3, baseY + face.browInnerLift * 0.9);
-    ctx.lineTo(leftEyeX + 2.7, baseY - face.browInnerLift * 2.1);
-    // right brow: inner (left) -> outer (right)
-    ctx.moveTo(rightEyeX - 2.7, baseY - face.browInnerLift * 2.1);
-    ctx.lineTo(rightEyeX + 3.3, baseY + face.browInnerLift * 0.9);
+    ctx.moveTo(lOuterX, lOuterY);
+    ctx.quadraticCurveTo((lOuterX + lInnerX) / 2, lCtrlY, lInnerX, lInnerY);
+    ctx.stroke();
+
+    // Right brow: inner-left -> gentle arch -> outer-right
+    const rInnerX = rightEyeX + microGazeX - 3.0;
+    const rOuterX = rightEyeX + microGazeX + 3.6;
+    const rInnerY = browBaseY - innerLift * 2.2;
+    const rOuterY = browBaseY + innerLift * 1.1;
+    const rCtrlY = (rOuterY + rInnerY) / 2 - 1.15 - Math.max(0, face.browRaise) * 0.8;
+
+    ctx.beginPath();
+    ctx.moveTo(rInnerX, rInnerY);
+    ctx.quadraticCurveTo((rInnerX + rOuterX) / 2, rCtrlY, rOuterX, rOuterY);
     ctx.stroke();
   }
 
-  // Mouth: smile / flat / frown, or a small open "o" when breathless or startled
-  const mouthX = (leftEyeX + rightEyeX) / 2;
-  const mouthY = eyeY + 7.8;
-  ctx.lineWidth = 1.45;
-  if (face.mouthOpen > 0.18) {
+  // Expressive, cleanly proportioned mouth (centered nicely above chin)
+  const mouthX = (leftEyeX + rightEyeX) / 2 + microGazeX * 0.45;
+  const mouthY = Math.min(16.8, eyeY + 8.9);
+  const quiver =
+    face.tremble > 0.2 && timeSec > 0 ? Math.sin(timeSec * 15) * 0.35 * face.tremble : 0;
+
+  if (face.mouthOpen > 0.14) {
+    // Soft dark-ink shaded tiny open mouth (startled / breathless / sighing)
+    const rx = 2.2 + face.mouthOpen * 1.3;
+    const ry = 1.5 + face.mouthOpen * 1.9;
+    ctx.fillStyle = `rgba(${strokeRgb}, 0.82)`;
     ctx.beginPath();
-    ctx.ellipse(mouthX, mouthY + 0.4, 1.6 + face.mouthOpen * 0.8, 1.1 + face.mouthOpen * 1.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(mouthX, mouthY + 0.4 + quiver, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Subtle inner soft rim highlight
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.94)`;
+    ctx.lineWidth = 1.2;
     ctx.stroke();
   } else {
     const c = face.mouthCurve;
+    const halfW = 4.3 + Math.abs(c) * 1.15;
+    const cornerOffsetY = -c * 1.45;
+    const centerBendY = c * 3.1;
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.9)`;
+    ctx.lineWidth = 1.65;
     ctx.beginPath();
-    ctx.moveTo(mouthX - 2.9, mouthY - c * 1.1);
-    ctx.quadraticCurveTo(mouthX, mouthY + c * 2.4, mouthX + 2.9, mouthY - c * 1.1);
+    ctx.moveTo(mouthX - halfW, mouthY + cornerOffsetY + quiver);
+    ctx.quadraticCurveTo(
+      mouthX,
+      mouthY + centerBendY + quiver,
+      mouthX + halfW,
+      mouthY + cornerOffsetY - quiver * 0.5,
+    );
     ctx.stroke();
   }
 
-  // A single tear slowly running down the cheek
+  // Delicate shimmering tear slowly running down the cheek in deep sorrow
   if (face.tear > 0.05) {
     const cycle = (timeSec * 0.32) % 1;
     const fall = cycle * 11;
-    const alpha = face.tear * (cycle < 0.85 ? 0.75 : (1 - cycle) * 5);
-    const tx = leftEyeX - 1.2;
-    const ty = eyeY + 3.2 + fall;
-    ctx.fillStyle = `rgba(110, 145, 172, ${Math.max(0, alpha).toFixed(3)})`;
+    const alpha = face.tear * (cycle < 0.85 ? 0.78 : (1 - cycle) * 5);
+    const tx = leftEyeX - 1.4;
+    const ty = eyeY + 4.0 + fall;
+    ctx.fillStyle = `rgba(110, 148, 178, ${Math.max(0, alpha).toFixed(3)})`;
     ctx.beginPath();
-    ctx.moveTo(tx, ty - 3.2);
-    ctx.quadraticCurveTo(tx + 2.1, ty, tx, ty + 2);
-    ctx.quadraticCurveTo(tx - 2.1, ty, tx, ty - 3.2);
+    ctx.moveTo(tx, ty - 3.3);
+    ctx.quadraticCurveTo(tx + 2.2, ty, tx, ty + 2.1);
+    ctx.quadraticCurveTo(tx - 2.2, ty, tx, ty - 3.3);
     ctx.fill();
   }
+  ctx.restore();
 }
 
 /**
  * Brushed round sketchbook head with organic variable-pressure ink contour, dry-brush echoes,
- * subtle inner ink wash, tiny low-set dot eyes, and minimal dash mouth.
+ * subtle inner ink wash, balanced eye placement, smooth blinking, and expressive mouth.
  */
 function drawSketchbookHead(
   ctx: CanvasRenderingContext2D,
@@ -540,20 +734,20 @@ function drawSketchbookHead(
 ) {
   const face = activeFace;
   ctx.save();
+  let effectiveLookY = lookY;
   if (face) {
-    // body language: head sinks in sorrow, lifts in hope, trembles in fear
-    const shakeX = face.tremble * Math.sin(timeSec * 23.7) * 0.8;
-    const shakeY = face.tremble * Math.sin(timeSec * 19.3 + 1.1) * 0.5;
-    ctx.translate(headX + shakeX, headY + face.headDrop + shakeY);
+    // Body language: head sinks in sorrow, lifts in hope, trembles gently in anxiety
+    const shakeX = face.tremble * Math.sin(timeSec * 21.5) * 0.7;
+    const shakeY = face.tremble * Math.sin(timeSec * 17.8 + 1.1) * 0.45;
+    ctx.translate(headX + shakeX, headY + face.headDrop * 0.75 + shakeY);
     ctx.rotate(tiltRad + face.headTilt);
-    lookY += face.gazeY;
+    effectiveLookY += face.gazeY * 0.85;
   } else {
     ctx.translate(headX, headY);
     ctx.rotate(tiltRad);
   }
 
-  const blinkCycle = timeSec % 3.6;
-  const isBlinking = timeSec > 0 && blinkCycle > 3.45 && blinkCycle < 3.57;
+  const blinkClose = computeSmoothBlink(timeSec, 0.25);
 
   // Base fill + soft sumi-ink cheek/chin shading
   ctx.fillStyle = fillBg;
@@ -601,42 +795,41 @@ function drawSketchbookHead(
   ctx.ellipse(1.1, -0.9, headR * 1.01, headR * 0.97, 0.12, 0.2, Math.PI * 1.9);
   ctx.stroke();
 
-  // Tiny signature low-set dot eyes & soft mouth dash
-  const leftEyeX = -7.2 + lookX;
-  const rightEyeX = 5.6 + lookX;
-  const eyeY = 6.2 + lookY;
+  // Balanced, safely clamped facial placement inside head circle (never crushed into chin)
+  const clampedLookX = Math.max(-4.2, Math.min(4.2, lookX));
+  const clampedLookY = Math.max(-4.2, Math.min(4.2, effectiveLookY));
+  const leftEyeX = -7.6 + clampedLookX;
+  const rightEyeX = 7.2 + clampedLookX;
+  const eyeY = 2.0 + clampedLookY;
 
-  ctx.fillStyle = eyeHex;
-  ctx.strokeStyle = `rgba(${strokeRgb}, 0.92)`;
-  ctx.lineWidth = 1.5;
+  const fallbackFace: FaceParams = face ?? {
+    mouthCurve: 0.12,
+    mouthOpen: 0,
+    browInnerLift: 0.05,
+    browRaise: 0.05,
+    eyeOpen: 0.88,
+    gazeY: 0,
+    headTilt: 0,
+    headDrop: 0,
+    breathRate: 1,
+    breathDepth: 1,
+    tremble: 0,
+    tear: 0,
+  };
 
-  if (face) {
-    drawExpressiveFace(ctx, face, leftEyeX, rightEyeX, eyeY, isBlinking, timeSec, strokeRgb, eyeHex);
-    ctx.restore();
-    return;
-  }
-
-  if (isBlinking) {
-    ctx.beginPath();
-    ctx.moveTo(leftEyeX - 2.4, eyeY);
-    ctx.quadraticCurveTo(leftEyeX, eyeY + 1.4, leftEyeX + 2.4, eyeY);
-    ctx.moveTo(rightEyeX - 2.4, eyeY);
-    ctx.quadraticCurveTo(rightEyeX, eyeY + 1.4, rightEyeX + 2.4, eyeY);
-    ctx.stroke();
-  } else {
-    ctx.beginPath();
-    ctx.ellipse(leftEyeX, eyeY, 2.0, 2.4, 0, 0, Math.PI * 2);
-    ctx.ellipse(rightEyeX, eyeY, 2.0, 2.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const mouthX = (leftEyeX + rightEyeX) / 2;
-  const mouthY = eyeY + 7.5;
-  ctx.lineWidth = 1.45;
-  ctx.beginPath();
-  ctx.moveTo(mouthX - 2.7, mouthY);
-  ctx.quadraticCurveTo(mouthX, mouthY + 0.9, mouthX + 2.7, mouthY - 0.3);
-  ctx.stroke();
+  drawExpressiveFace(
+    ctx,
+    fallbackFace,
+    leftEyeX,
+    rightEyeX,
+    eyeY,
+    blinkClose,
+    timeSec,
+    strokeRgb,
+    eyeHex,
+    fillBg,
+    clampedLookX,
+  );
 
   ctx.restore();
 }
@@ -797,7 +990,14 @@ function drawSceneOneCharacter(
   sceneProgress = 0.45,
   accentHex = '#D4943A',
   fillBg = '#F4EDE0',
-): {handX: number; handY: number; propHandledInline?: boolean} {
+): {
+  handX: number;
+  handY: number;
+  propHandledInline?: boolean;
+  headX: number;
+  headY: number;
+  charX: number;
+} {
   const headR = 30;
   const arcEase = smoothEase(sceneProgress);
   const entryEase = easeOutCubic(Math.min(1, sceneProgress / 0.22));
@@ -838,16 +1038,20 @@ function drawSceneOneCharacter(
     const propX = cx - 64;
     const propY = groundY - 16;
 
-    // Arms reaching gently toward knees / broken object
-    const lHandX = lerp(charX - 20, propX + 34, reachWave * 0.72) + Math.sin(timeSec * 1.6) * 2.5;
+    // Arms reaching gently toward knees / object using 2-bone IK + soft ink hands
+    const lHandX = lerp(charX - 22, propX + 34, reachWave * 0.72) + Math.sin(timeSec * 1.6) * 2.2;
     const lHandY = lerp(groundY - 14, propY - 6, reachWave * 0.72);
-    drawInkLimb(ctx, neckX - 4, neckY + 5, (neckX + lHandX) / 2 - 4, (neckY + lHandY) / 2, -2, strokeRgb, 1.8);
-    drawInkLimb(ctx, (neckX + lHandX) / 2 - 4, (neckY + lHandY) / 2, lHandX, lHandY, -1, strokeRgb, 1.75);
+    const lElbow = solveTwoBoneIK(neckX - 4, neckY + 6, lHandX, lHandY, 44, 42, -1);
+    drawInkLimb(ctx, neckX - 4, neckY + 6, lElbow.x, lElbow.y, -2, strokeRgb, 1.85);
+    drawInkLimb(ctx, lElbow.x, lElbow.y, lHandX, lHandY, -1, strokeRgb, 1.75);
+    drawInkHand(ctx, lHandX, lHandY, Math.atan2(lHandY - lElbow.y, lHandX - lElbow.x), strokeRgb, fillBg);
 
-    const rHandX = charX - 2 + Math.sin(timeSec * 1.4) * 2;
+    const rHandX = charX + 4 + Math.sin(timeSec * 1.4) * 1.8;
     const rHandY = groundY - 14;
-    drawInkLimb(ctx, neckX + 4, neckY + 5, charX + 20, hemY - 24, 3, strokeRgb, 1.8);
-    drawInkLimb(ctx, charX + 20, hemY - 24, rHandX, rHandY, 2, strokeRgb, 1.75);
+    const rElbow = solveTwoBoneIK(neckX + 4, neckY + 6, rHandX, rHandY, 44, 42, -1);
+    drawInkLimb(ctx, neckX + 4, neckY + 6, rElbow.x, rElbow.y, 2, strokeRgb, 1.85);
+    drawInkLimb(ctx, rElbow.x, rElbow.y, rHandX, rHandY, 1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, rHandX, rHandY, Math.atan2(rHandY - rElbow.y, rHandX - rElbow.x), strokeRgb, fillBg);
 
     drawSketchbookHead(
       ctx,
@@ -855,15 +1059,102 @@ function drawSceneOneCharacter(
       headY,
       headR,
       headTilt,
-      -5,
-      lerp(3.5, 0.5, settleLift),
+      -3.2,
+      lerp(2.2, 0.2, settleLift),
       timeSec,
       strokeRgb,
       eyeHex,
       fillBg,
     );
 
-    return {handX: propX, handY: propY};
+    return {handX: propX, handY: propY, headX, headY, charX};
+  }
+
+  // 1B. SITTING HUNCHED (knees drawn in, arms wrapped around knees — overthinking, grief, mental fatigue)
+  if (pose === 'sitting_hunched') {
+    const sighEase = smoothEase(Math.max(0, Math.min(1, (sceneProgress - 0.15) / 0.7)));
+    const slowRock = Math.sin(timeSec * 1.15) * 2.4;
+    const charX = cx + 12;
+    const hipY = groundY - 14;
+    const kneeX = charX - 36;
+    const kneeY = groundY - 56;
+    const footX = charX - 42;
+    const footY = groundY - 3;
+
+    const neckX = charX - 10 + slowRock * 0.5 - sighEase * 4;
+    const neckY = hipY - 70 + breath * 1.15;
+    const headX = neckX - 14;
+    const headY = neckY - headR * 0.65 + Math.sin(timeSec * 1.5) * 1.6 + sighEase * 3;
+
+    drawGroundSketchTicks(ctx, cx, groundY, 210, strokeRgb);
+
+    // Back leg tucked behind
+    drawInkLimb(ctx, charX + 4, hipY, kneeX + 8, kneeY + 4, -4, strokeRgb, 1.8);
+    drawInkLimb(ctx, kneeX + 8, kneeY + 4, footX + 10, footY, 3, strokeRgb, 1.75);
+    drawInkFoot(ctx, footX + 10, footY, -1, 0.08, strokeRgb, fillBg);
+
+    // Curved protective hunched tunic
+    ctx.save();
+    ctx.fillStyle = fillBg;
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.92)`;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(neckX - 6, neckY + 2);
+    ctx.bezierCurveTo(charX + 26, neckY + 12, charX + 28, hipY - 12, charX + 12, hipY + 4);
+    ctx.quadraticCurveTo(charX - 6, hipY + 6, charX - 20, hipY - 4);
+    ctx.bezierCurveTo(charX - 24, neckY + 34, neckX - 16, neckY + 12, neckX - 6, neckY + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Soft pen hatching along back curve
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.16)`;
+    ctx.lineWidth = 1.05;
+    for (let h = 0; h < 5; h++) {
+      const hy = neckY + 18 + h * 10;
+      ctx.beginPath();
+      ctx.moveTo(charX + 12 - h * 0.8, hy);
+      ctx.lineTo(charX + 22 - h * 1.1, hy + 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Front leg bent sharply with knee pulled near chest
+    drawInkLimb(ctx, charX - 6, hipY, kneeX, kneeY, -6, strokeRgb, 2.0);
+    drawInkLimb(ctx, kneeX, kneeY, footX, footY, 4, strokeRgb, 1.9);
+    drawInkFoot(ctx, footX, footY, -1, 0.06, strokeRgb, fillBg);
+
+    // Arms wrapping tenderly around pulled-in knees using 2-bone IK + soft ink hands
+    const wrapHandX = kneeX - 4;
+    const wrapHandY = kneeY + 10;
+    const wrapElbow = solveTwoBoneIK(neckX - 2, neckY + 10, wrapHandX, wrapHandY, 40, 38, -1);
+    drawInkLimb(ctx, neckX - 2, neckY + 10, wrapElbow.x, wrapElbow.y, -3, strokeRgb, 1.85);
+    drawInkLimb(ctx, wrapElbow.x, wrapElbow.y, wrapHandX, wrapHandY, -1.5, strokeRgb, 1.8);
+    drawInkHand(ctx, wrapHandX, wrapHandY, -0.35, strokeRgb, fillBg);
+    drawInkLimb(ctx, neckX + 4, neckY + 12, kneeX + 4, kneeY + 18, 4, strokeRgb, 1.7);
+
+    // Head resting softly down toward knees (with balanced facial look so features never squish)
+    drawSketchbookHead(
+      ctx,
+      headX,
+      headY,
+      headR,
+      -0.22 + Math.sin(timeSec * 1.15) * 0.025,
+      -3.4,
+      2.6,
+      timeSec,
+      strokeRgb,
+      eyeHex,
+      fillBg,
+    );
+
+    return {
+      handX: kneeX - 46,
+      handY: groundY - 26,
+      headX,
+      headY,
+      charX,
+    };
   }
 
   // 2. KNEELING MENDING (faithful to kintsugi_ref_three.jpg: symmetric hunched posture cradling two halves)
@@ -1000,12 +1291,20 @@ function drawSceneOneCharacter(
       ctx.restore();
     }
 
-    // Arms wrapping forward to hold the two halves
-    drawInkLimb(ctx, charX - 30, torsoTopY + 18, charX - 38, bowlCenterY - 10, -4, strokeRgb, 1.8);
-    drawInkLimb(ctx, charX - 38, bowlCenterY - 10, charX - 22 - gap, bowlCenterY + 4, -2, strokeRgb, 1.75);
+    // Arms wrapping forward to gently cradle the two halves (with soft ink hands)
+    const leftHoldX = charX - 24 - gap;
+    const leftHoldY = bowlCenterY + 4;
+    const leftMendElbow = solveTwoBoneIK(charX - 30, torsoTopY + 18, leftHoldX, leftHoldY, 34, 32, +1);
+    drawInkLimb(ctx, charX - 30, torsoTopY + 18, leftMendElbow.x, leftMendElbow.y, -3, strokeRgb, 1.8);
+    drawInkLimb(ctx, leftMendElbow.x, leftMendElbow.y, leftHoldX, leftHoldY, -1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, leftHoldX, leftHoldY, 0.35, strokeRgb, fillBg);
 
-    drawInkLimb(ctx, charX + 30, torsoTopY + 18, charX + 38, bowlCenterY - 10, 4, strokeRgb, 1.8);
-    drawInkLimb(ctx, charX + 38, bowlCenterY - 10, charX + 22 + gap, bowlCenterY + 4, 2, strokeRgb, 1.75);
+    const rightHoldX = charX + 24 + gap;
+    const rightHoldY = bowlCenterY + 4;
+    const rightMendElbow = solveTwoBoneIK(charX + 30, torsoTopY + 18, rightHoldX, rightHoldY, 34, 32, -1);
+    drawInkLimb(ctx, charX + 30, torsoTopY + 18, rightMendElbow.x, rightMendElbow.y, 3, strokeRgb, 1.8);
+    drawInkLimb(ctx, rightMendElbow.x, rightMendElbow.y, rightHoldX, rightHoldY, 1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, rightHoldX, rightHoldY, Math.PI - 0.35, strokeRgb, fillBg);
 
     drawSketchbookHead(
       ctx,
@@ -1014,7 +1313,7 @@ function drawSceneOneCharacter(
       headR * 0.96,
       Math.sin(timeSec * 1.4) * 0.03,
       0,
-      9,
+      3.6,
       timeSec,
       strokeRgb,
       eyeHex,
@@ -1025,6 +1324,9 @@ function drawSceneOneCharacter(
       handX: charX,
       handY: bowlCenterY,
       propHandledInline: isBowlProp,
+      headX,
+      headY,
+      charX,
     };
   }
 
@@ -1127,15 +1429,20 @@ function drawSceneOneCharacter(
     const propX = cx - 32;
     const propY = tableTopY - 2;
 
-    // Left steadying hand holding side of bowl + right hand holding paintbrush
-    drawInkLimb(ctx, neckX + 5, neckY + 8, propX + 28, propY + 2, 4, strokeRgb, 1.8);
+    // Left steadying hand holding side of bowl + right hand holding paintbrush (2-bone IK + soft ink hands)
+    const steadyHandX = propX + 28;
+    const steadyHandY = propY + 2;
+    const steadyElbow = solveTwoBoneIK(neckX + 5, neckY + 8, steadyHandX, steadyHandY, 38, 36, -1);
+    drawInkLimb(ctx, neckX + 5, neckY + 8, steadyElbow.x, steadyElbow.y, 2, strokeRgb, 1.8);
+    drawInkLimb(ctx, steadyElbow.x, steadyElbow.y, steadyHandX, steadyHandY, 1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, steadyHandX, steadyHandY, Math.PI + 0.25, strokeRgb, fillBg);
 
     const brushHandX = propX - 2 + brushSweepX;
     const brushHandY = propY - 24 + brushSweepY;
-    const elbowLX = (neckX - 5 + brushHandX) / 2 - 4;
-    const elbowLY = (neckY + 8 + brushHandY) / 2 + 6;
-    drawInkLimb(ctx, neckX - 5, neckY + 8, elbowLX, elbowLY, -3, strokeRgb, 1.8);
-    drawInkLimb(ctx, elbowLX, elbowLY, brushHandX, brushHandY, -2, strokeRgb, 1.75);
+    const brushElbow = solveTwoBoneIK(neckX - 5, neckY + 8, brushHandX, brushHandY, 44, 42, -1);
+    drawInkLimb(ctx, neckX - 5, neckY + 8, brushElbow.x, brushElbow.y, -2, strokeRgb, 1.8);
+    drawInkLimb(ctx, brushElbow.x, brushElbow.y, brushHandX, brushHandY, -1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, brushHandX, brushHandY, Math.PI + 0.45, strokeRgb, fillBg);
 
     // Delicate wooden/ink brush held by right hand pointing into bowl
     sketchLine(
@@ -1163,52 +1470,65 @@ function drawSceneOneCharacter(
       headX,
       headY,
       headR,
-      -0.18 + Math.sin(timeSec * 1.4) * 0.025,
-      -5 + brushSweepX * 0.15,
-      4.5,
+      -0.16 + Math.sin(timeSec * 1.4) * 0.025,
+      -3.8 + brushSweepX * 0.12,
+      3.4,
       timeSec,
       strokeRgb,
       eyeHex,
       fillBg,
     );
 
-    return {handX: propX, handY: propY};
+    return {handX: propX, handY: propY, headX, headY, charX: chairX};
   }
 
-  // 4. UPRIGHT POSES: 'standing_holding' | 'walking_contemplating' | 'looking_up_light'
+  // 4. UPRIGHT POSES: 'standing_holding' | 'standing_contemplating' | 'walking_contemplating' | 'looking_up_light' | 'arms_open_release'
   const isWalking = pose === 'walking_contemplating';
   const isLookingUp = pose === 'looking_up_light';
+  const isArmsOpen = pose === 'arms_open_release';
+  const isContemplating = pose === 'standing_contemplating';
 
-  const walkXTravel = isWalking ? lerp(65, -65, arcEase) : lerp(14, 0, entryEase);
-  const charX = cx + 16 + walkXTravel;
+  // Contemplative walking pace (~0.42 full strides/sec = 1.18s per calm human footstep)
+  const walkFreq = 2.65;
+  const walkCycle = isWalking ? timeSec * walkFreq : 0;
+  // Anatomically accurate vertical pelvis bob: LOWEST at contact (0, PI), HIGHEST at mid-stance passing (PI/2, 3PI/2)
+  const walkBob = isWalking ? Math.pow(Math.sin(walkCycle), 2) * 8.5 : 0;
+  // Gentle forward horizontal travel synced with calm footsteps (zero sliding/skating)
+  const walkXTravel = isWalking ? lerp(44, -44, arcEase) : lerp(10, 0, entryEase);
+  const charX = cx + 14 + walkXTravel;
 
-  const walkCycle = isWalking ? timeSec * 3.0 : 0;
-  const walkBob = isWalking ? Math.abs(Math.sin(walkCycle)) * 7 : 0;
-  const bodySway = isWalking
-    ? Math.sin(walkCycle) * 3.5
-    : Math.sin(timeSec * 1.15) * 3.0;
+  const weightShift = isWalking
+    ? Math.sin(walkCycle) * 2.2
+    : Math.sin(timeSec * 0.95) * 3.0;
 
   const footY = groundY;
   const hemY = footY - 118 - walkBob;
-  const neckY = hemY - 86 + breath * 0.7 - walkBob * 0.35;
-  const neckX = charX + bodySway * 0.45 - (isWalking ? 6 : isLookingUp ? lerp(4, -5, arcEase) : 2);
-  const headX = neckX - (isLookingUp ? 0 : 1.5);
+  const neckY = hemY - 86 + breath * 0.72 - walkBob * 0.22;
+  // Natural slight forward lean when walking; calm centered poise when standing
+  const walkLeanX = isWalking ? -7.5 + Math.sin(walkCycle * 2) * 1.2 : 0;
+  const neckX =
+    charX +
+    weightShift * 0.55 +
+    (isWalking ? walkLeanX : isLookingUp || isArmsOpen ? lerp(3, -3, arcEase) : -2);
+  const headLag = Math.sin(timeSec * 1.9 * (activeFace?.breathRate ?? 1) - 0.55) * 1.6;
+  const headX = neckX - (isLookingUp || isArmsOpen ? 0 : isWalking ? 2.5 : 1.5);
   const headY =
     neckY -
     headR +
-    1 +
-    Math.sin(timeSec * 1.9 - 0.5) * 1.8 -
-    (isLookingUp ? lerp(0, 6, arcEase) : 0);
+    1.5 +
+    headLag -
+    (isLookingUp || isArmsOpen ? lerp(0, 5.5, arcEase) : 0);
 
-  drawGroundSketchTicks(ctx, charX, footY, 120, strokeRgb);
+  drawGroundSketchTicks(ctx, charX, footY, 126, strokeRgb);
 
-  // Subtle flowing ground dashes while walking
+  // Subtle passing paper ticks synced to the actual stride speed while walking
   if (isWalking && timeSec > 0) {
     ctx.save();
-    ctx.strokeStyle = `rgba(${strokeRgb}, 0.28)`;
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.26)`;
+    ctx.lineWidth = 1.25;
+    const strideSpeedPxPerSec = (28 * 2) / (Math.PI / walkFreq);
     for (let p = 0; p < 5; p++) {
-      const px = cx - 120 + ((timeSec * 75 + p * 60) % 240);
+      const px = cx - 125 + ((timeSec * strideSpeedPxPerSec * 0.65 + p * 56) % 250);
       const py = footY + 8 + (p % 2) * 3;
       ctx.beginPath();
       ctx.moveTo(px, py);
@@ -1218,102 +1538,230 @@ function drawSceneOneCharacter(
     ctx.restore();
   }
 
-  // Slender delicate pen-sketch legs
+  // Helper for grounded Contact -> Stance -> Toe-Off -> Swing walk leg kinematics (facing LEFT)
+  const computeWalkLeg = (phase: number, hipX: number) => {
+    const strideLen = 28;
+    const twoPi = Math.PI * 2;
+    const u = ((phase % twoPi) + twoPi) % twoPi;
+
+    let fx: number;
+    let fy: number;
+    let footTilt: number;
+
+    if (u < Math.PI) {
+      // STANCE PHASE: foot planted on ground pushing backward (-stride -> +stride) while hip moves left
+      const t = u / Math.PI;
+      fx = hipX + lerp(-strideLen, strideLen, t);
+      fy = footY - 3;
+      if (t < 0.16) {
+        // Soft heel-strike roll into flat stance
+        footTilt = 0.22 * (1 - t / 0.16);
+      } else if (t > 0.78) {
+        // Natural toe-off heel lift
+        footTilt = -0.34 * ((t - 0.78) / 0.22);
+      } else {
+        footTilt = 0;
+      }
+    } else {
+      // SWING PHASE: foot lifts smoothly off paper and swings forward (+stride -> -stride)
+      const t = (u - Math.PI) / Math.PI;
+      fx = hipX + lerp(strideLen, -strideLen, smoothEase(t));
+      fy = footY - 3 - Math.sin(t * Math.PI) * 23;
+      footTilt = lerp(-0.26, 0.2, smoothEase(t));
+    }
+
+    // 2-bone IK: thigh=62, shin=62, bendSign=+1 bends knee naturally FORWARD (left)
+    const knee = solveTwoBoneIK(hipX, hemY, fx, fy, 62, 62, 1);
+    return {fx, fy, footTilt, knee};
+  };
+
+  // Slender delicate pen-sketch legs with 2-bone IK
   if (isWalking) {
-    const stride = Math.sin(walkCycle);
-    const liftA = Math.max(0, Math.cos(walkCycle)) * 16;
-    const liftB = Math.max(0, -Math.cos(walkCycle)) * 16;
+    const backLeg = computeWalkLeg(walkCycle + Math.PI, charX + 6);
+    const frontLeg = computeWalkLeg(walkCycle, charX - 6);
 
-    const footAX = charX + stride * 30;
-    const footAY = footY - 3 - liftA * 0.65;
-    const kneeAX = (charX + footAX) / 2 - 5;
-    const kneeAY = (hemY + footAY) / 2 - liftA * 0.3;
+    // Draw back leg slightly softer for clear depth separation
+    drawInkLimb(ctx, charX + 6, hemY, backLeg.knee.x, backLeg.knee.y, 1.5, strokeRgb, 1.85);
+    drawInkLimb(ctx, backLeg.knee.x, backLeg.knee.y, backLeg.fx, backLeg.fy, -1, strokeRgb, 1.8);
+    drawInkFoot(ctx, backLeg.fx, backLeg.fy, -1, backLeg.footTilt, strokeRgb, fillBg);
 
-    const footBX = charX - stride * 30;
-    const footBY = footY - 3 - liftB * 0.65;
-    const kneeBX = (charX + footBX) / 2 - 5;
-    const kneeBY = (hemY + footBY) / 2 - liftB * 0.3;
-
-    drawInkLimb(ctx, charX - 6, hemY, kneeAX, kneeAY, -2, strokeRgb, 1.9);
-    drawInkLimb(ctx, kneeAX, kneeAY, footAX, footAY, 1.5, strokeRgb, 1.85);
-    drawInkFoot(ctx, footAX, footAY, -1, stride * 0.14, strokeRgb, fillBg);
-
-    drawInkLimb(ctx, charX + 8, hemY, kneeBX, kneeBY, 2, strokeRgb, 1.9);
-    drawInkLimb(ctx, kneeBX, kneeBY, footBX, footBY, 1.5, strokeRgb, 1.85);
-    drawInkFoot(ctx, footBX, footBY, -1, -stride * 0.14, strokeRgb, fillBg);
+    // Draw front leg cleanly on top
+    drawInkLimb(ctx, charX - 6, hemY, frontLeg.knee.x, frontLeg.knee.y, -1.5, strokeRgb, 1.95);
+    drawInkLimb(ctx, frontLeg.knee.x, frontLeg.knee.y, frontLeg.fx, frontLeg.fy, 1, strokeRgb, 1.9);
+    drawInkFoot(ctx, frontLeg.fx, frontLeg.fy, -1, frontLeg.footTilt, strokeRgb, fillBg);
   } else {
-    const footLX = charX - 13 + bodySway * 0.15;
-    const footRX = charX + 12 + bodySway * 0.15;
-    drawInkLimb(ctx, charX - 8, hemY, footLX - 1, (hemY + footY) / 2, -1.5, strokeRgb, 1.9);
-    drawInkLimb(ctx, footLX - 1, (hemY + footY) / 2, footLX, footY - 3, 1.2, strokeRgb, 1.85);
+    // Grounded standing feet with subtle organic knee flexion via 2-bone IK
+    const footLX = charX - 13;
+    const footRX = charX + 12;
+    const hipLX = charX - 7 + weightShift * 0.25;
+    const hipRX = charX + 7 + weightShift * 0.25;
 
-    drawInkLimb(ctx, charX + 8, hemY, footRX + 1, (hemY + footY) / 2, 1.5, strokeRgb, 1.9);
-    drawInkLimb(ctx, footRX + 1, (hemY + footY) / 2, footRX, footY - 3, -1.2, strokeRgb, 1.85);
+    const kneeL = solveTwoBoneIK(hipLX, hemY, footLX, footY - 3, 61, 61, 1);
+    const kneeR = solveTwoBoneIK(hipRX, hemY, footRX, footY - 3, 61, 61, 1);
 
-    drawInkFoot(ctx, footLX, footY - 3, -1, 0.04, strokeRgb, fillBg);
-    drawInkFoot(ctx, footRX, footY - 3, -1, 0.04, strokeRgb, fillBg);
+    drawInkLimb(ctx, hipLX, hemY, kneeL.x, kneeL.y, -1, strokeRgb, 1.9);
+    drawInkLimb(ctx, kneeL.x, kneeL.y, footLX, footY - 3, 1, strokeRgb, 1.85);
+
+    drawInkLimb(ctx, hipRX, hemY, kneeR.x, kneeR.y, 1, strokeRgb, 1.9);
+    drawInkLimb(ctx, kneeR.x, kneeR.y, footRX, footY - 3, -1, strokeRgb, 1.85);
+
+    drawInkFoot(ctx, footLX, footY - 3, -1, 0.03, strokeRgb, fillBg);
+    drawInkFoot(ctx, footRX, footY - 3, -1, 0.03, strokeRgb, fillBg);
   }
 
-  drawSketchbookTunic(ctx, neckX, neckY, charX, hemY, 6.5, 19, strokeRgb, fillBg);
+  // Tunic body (slight hem sway while walking)
+  const tunicHemX = charX + (isWalking ? Math.sin(walkCycle) * 2.5 : weightShift * 0.3);
+  drawSketchbookTunic(ctx, neckX, neckY, tunicHemX, hemY, 6.5, 19, strokeRgb, fillBg);
 
   let handX = neckX - 42;
   let handY = neckY + 42;
 
   if (isWalking) {
-    const swing = Math.sin(walkCycle) * 20;
-    const lX = neckX - 12 - swing;
-    const lY = hemY - 12 - Math.abs(swing) * 0.22;
-    const rX = neckX + 14 + swing;
-    const rY = hemY - 14 - Math.abs(swing) * 0.22;
+    // True opposite arm-leg counter-swing: when front/left leg steps forward (cos > 0), left arm swings back & right arm swings forward
+    const armSwing = Math.cos(walkCycle);
+    const isHoldingUmbrella = prop === 'umbrella_rain';
 
-    drawInkLimb(ctx, neckX - 4, neckY + 6, (neckX + lX) / 2 - 3, (neckY + lY) / 2 + 4, -2, strokeRgb, 1.8);
-    drawInkLimb(ctx, (neckX + lX) / 2 - 3, (neckY + lY) / 2 + 4, lX, lY, -1.5, strokeRgb, 1.75);
+    // Back/right arm (drawn cleanly with 2-bone IK elbow bending backward)
+    const rShoulderX = neckX + 4;
+    const rShoulderY = neckY + 6;
+    const rHandX = rShoulderX - armSwing * 24 + 4;
+    const rHandY =
+      hemY - 12 - Math.max(0, armSwing) * 10 - Math.abs(armSwing) * 3.5;
+    const rElbow = solveTwoBoneIK(rShoulderX, rShoulderY, rHandX, rHandY, 44, 42, -1);
+    drawInkLimb(ctx, rShoulderX, rShoulderY, rElbow.x, rElbow.y, 1.5, strokeRgb, 1.8);
+    drawInkLimb(ctx, rElbow.x, rElbow.y, rHandX, rHandY, 1, strokeRgb, 1.75);
+    drawInkHand(ctx, rHandX, rHandY, Math.atan2(rHandY - rElbow.y, rHandX - rElbow.x), strokeRgb, fillBg);
 
-    drawInkLimb(ctx, neckX + 4, neckY + 6, (neckX + rX) / 2 + 3, (neckY + rY) / 2 + 4, 2, strokeRgb, 1.8);
-    drawInkLimb(ctx, (neckX + rX) / 2 + 3, (neckY + rY) / 2 + 4, rX, rY, 1.5, strokeRgb, 1.75);
+    // Front/left arm (holds umbrella steadily if umbrella_rain, otherwise counter-swings naturally)
+    const lShoulderX = neckX - 4;
+    const lShoulderY = neckY + 6;
+    const lHandX = isHoldingUmbrella ? neckX - 24 : lShoulderX + armSwing * 24 - 4;
+    const lHandY = isHoldingUmbrella
+      ? neckY + 12 - walkBob * 0.35
+      : hemY - 12 - Math.max(0, -armSwing) * 10 - Math.abs(armSwing) * 3.5;
+    const lElbow = solveTwoBoneIK(lShoulderX, lShoulderY, lHandX, lHandY, 44, 42, -1);
+    drawInkLimb(ctx, lShoulderX, lShoulderY, lElbow.x, lElbow.y, -1.5, strokeRgb, 1.85);
+    drawInkLimb(ctx, lElbow.x, lElbow.y, lHandX, lHandY, -1, strokeRgb, 1.8);
+    drawInkHand(ctx, lHandX, lHandY, Math.atan2(lHandY - lElbow.y, lHandX - lElbow.x), strokeRgb, fillBg);
 
-    handX = lX - 8;
-    handY = lY - 10;
+    handX = isHoldingUmbrella ? lHandX : lHandX - 8;
+    handY = isHoldingUmbrella ? lHandY : lHandY - 8;
+  } else if (isArmsOpen) {
+    // Graceful release pose: both arms smoothly opening wide & upward with 2-bone IK + soft hands
+    const openArc = smoothEase(Math.max(0.08, (sceneProgress - 0.06) / 0.82));
+    const floatWave = Math.sin(timeSec * 1.75) * 3.5;
+    const lHandX = lerp(neckX - 28, neckX - 70, openArc);
+    const lHandY = lerp(neckY + 46, neckY - 16, openArc) + floatWave;
+    const rHandX = lerp(neckX + 26, neckX + 68, openArc);
+    const rHandY = lerp(neckY + 46, neckY - 20, openArc) - floatWave * 0.7;
+
+    const lElbow = solveTwoBoneIK(neckX - 4, neckY + 6, lHandX, lHandY, 44, 42, -1);
+    const rElbow = solveTwoBoneIK(neckX + 4, neckY + 6, rHandX, rHandY, 44, 42, 1);
+
+    drawInkLimb(ctx, neckX - 4, neckY + 6, lElbow.x, lElbow.y, -2, strokeRgb, 1.85);
+    drawInkLimb(ctx, lElbow.x, lElbow.y, lHandX, lHandY, -1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, lHandX, lHandY, Math.atan2(lHandY - lElbow.y, lHandX - lElbow.x), strokeRgb, fillBg);
+
+    drawInkLimb(ctx, neckX + 4, neckY + 6, rElbow.x, rElbow.y, 2, strokeRgb, 1.85);
+    drawInkLimb(ctx, rElbow.x, rElbow.y, rHandX, rHandY, 1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, rHandX, rHandY, Math.atan2(rHandY - rElbow.y, rHandX - rElbow.x), strokeRgb, fillBg);
+
+    // Subtle rising luminous motes floating off fingertips as arms open
+    if (timeSec > 0) {
+      ctx.save();
+      for (let p = 0; p < 5; p++) {
+        const phase = (timeSec * 0.6 + p * 0.37) % 1;
+        const side = p % 2 === 0 ? lHandX : rHandX;
+        const baseH = p % 2 === 0 ? lHandY : rHandY;
+        const mx = side + Math.sin(timeSec * 2 + p * 2.1) * 14;
+        const my = baseH - phase * 68;
+        ctx.fillStyle = hexToRgba(accentHex, (1 - phase) * 0.65);
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.2 + (1 - phase) * 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    handX = lHandX;
+    handY = lHandY - 12;
+  } else if (isContemplating) {
+    // Calm upright posture observing horizon/landscape: left hand softly near chin/chest, right arm relaxed
+    const swayArm = Math.sin(timeSec * 1.25) * 2.2;
+    const lHandX = neckX - 11 + swayArm * 0.4;
+    const lHandY = neckY + 12 + Math.sin(timeSec * 1.5) * 1.8;
+    const lElbow = solveTwoBoneIK(neckX - 4, neckY + 6, lHandX, lHandY, 42, 40, -1);
+    drawInkLimb(ctx, neckX - 4, neckY + 6, lElbow.x, lElbow.y, -2, strokeRgb, 1.85);
+    drawInkLimb(ctx, lElbow.x, lElbow.y, lHandX, lHandY, -1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, lHandX, lHandY, -0.8, strokeRgb, fillBg);
+
+    const rHandX = neckX + 18 + swayArm;
+    const rHandY = hemY - 6;
+    const rElbow = solveTwoBoneIK(neckX + 4, neckY + 6, rHandX, rHandY, 44, 42, -1);
+    drawInkLimb(ctx, neckX + 4, neckY + 6, rElbow.x, rElbow.y, 1.5, strokeRgb, 1.8);
+    drawInkLimb(ctx, rElbow.x, rElbow.y, rHandX, rHandY, 1, strokeRgb, 1.75);
+    drawInkHand(ctx, rHandX, rHandY, Math.atan2(rHandY - rElbow.y, rHandX - rElbow.x), strokeRgb, fillBg);
+
+    handX = neckX - 58;
+    handY = neckY + 26;
   } else if (isLookingUp) {
     const raiseArc = smoothEase(Math.max(0, (sceneProgress - 0.12) / 0.78));
     handX = neckX - 38 - raiseArc * 14;
-    handY = lerp(neckY + 44, neckY - 26, raiseArc) + Math.sin(timeSec * 1.6) * 3;
-    const elbowLX = (neckX - 4 + handX) / 2 - 4;
-    const elbowLY = (neckY + 6 + handY) / 2 + 10;
+    handY = lerp(neckY + 42, neckY - 22, raiseArc) + Math.sin(timeSec * 1.6) * 2.8;
+    const lElbow = solveTwoBoneIK(neckX - 4, neckY + 6, handX, handY, 44, 42, -1);
 
-    drawInkLimb(ctx, neckX - 4, neckY + 6, elbowLX, elbowLY, -3, strokeRgb, 1.8);
-    drawInkLimb(ctx, elbowLX, elbowLY, handX, handY, -1.5, strokeRgb, 1.75);
+    drawInkLimb(ctx, neckX - 4, neckY + 6, lElbow.x, lElbow.y, -2, strokeRgb, 1.85);
+    drawInkLimb(ctx, lElbow.x, lElbow.y, handX, handY, -1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, handX, handY, Math.atan2(handY - lElbow.y, handX - lElbow.x), strokeRgb, fillBg);
 
     const rHandX = neckX + 18 + raiseArc * 8;
-    const rHandY = lerp(hemY - 6, hemY - 20, raiseArc) + Math.sin(timeSec * 1.5) * 2.5;
-    drawInkLimb(ctx, neckX + 4, neckY + 6, neckX + 16, neckY + 40, 3, strokeRgb, 1.8);
-    drawInkLimb(ctx, neckX + 16, neckY + 40, rHandX, rHandY, 2, strokeRgb, 1.75);
+    const rHandY = lerp(hemY - 6, hemY - 20, raiseArc) + Math.sin(timeSec * 1.5) * 2.2;
+    const rElbow = solveTwoBoneIK(neckX + 4, neckY + 6, rHandX, rHandY, 44, 42, -1);
+    drawInkLimb(ctx, neckX + 4, neckY + 6, rElbow.x, rElbow.y, 2, strokeRgb, 1.8);
+    drawInkLimb(ctx, rElbow.x, rElbow.y, rHandX, rHandY, 1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, rHandX, rHandY, Math.atan2(rHandY - rElbow.y, rHandX - rElbow.x), strokeRgb, fillBg);
   } else {
-    // standing_holding: delicate posture holding bowl gently (matching kintsugi_scene_one & five)
-    const liftArc = lerp(10, -10, arcEase) + Math.sin(timeSec * 1.8) * 3.0;
-    handX = neckX - 38 - lerp(0, 4, arcEase);
-    handY = neckY + 34 + liftArc;
+    // standing_holding: delicate posture holding prop gently with natural 2-bone IK arms & hands
+    const isUmbrella = prop === 'umbrella_rain';
+    const liftArc = isUmbrella
+      ? -18 + Math.sin(timeSec * 1.4) * 2.0
+      : lerp(9, -9, arcEase) + Math.sin(timeSec * 1.75) * 2.6;
+    handX = isUmbrella ? neckX - 24 : neckX - 38 - lerp(0, 4, arcEase);
+    handY = neckY + 32 + liftArc;
 
-    const elbowLX = neckX - 18;
-    const elbowLY = neckY + 40 + liftArc * 0.45;
-    const elbowRX = neckX + 18;
-    const elbowRY = neckY + 42 + liftArc * 0.45;
+    const lTargetX = handX + 4;
+    const lTargetY = handY + 12;
+    const lElbow = solveTwoBoneIK(neckX - 4, neckY + 6, lTargetX, lTargetY, 43, 41, -1);
+    drawInkLimb(ctx, neckX - 4, neckY + 6, lElbow.x, lElbow.y, -2, strokeRgb, 1.85);
+    drawInkLimb(ctx, lElbow.x, lElbow.y, lTargetX, lTargetY, -1, strokeRgb, 1.75);
+    drawInkHand(ctx, lTargetX, lTargetY, Math.atan2(lTargetY - lElbow.y, lTargetX - lElbow.x), strokeRgb, fillBg);
 
-    drawInkLimb(ctx, neckX - 4, neckY + 6, elbowLX, elbowLY, -3, strokeRgb, 1.8);
-    drawInkLimb(ctx, elbowLX, elbowLY, handX + 4, handY + 12, -1.5, strokeRgb, 1.75);
-
-    drawInkLimb(ctx, neckX + 4, neckY + 6, elbowRX, elbowRY, 4, strokeRgb, 1.8);
-    drawInkLimb(ctx, elbowRX, elbowRY, handX + 14, handY + 15, 2, strokeRgb, 1.75);
+    const rTargetX = isUmbrella ? neckX + 18 : handX + 14;
+    const rTargetY = isUmbrella ? hemY - 10 : handY + 15;
+    const rElbow = solveTwoBoneIK(neckX + 4, neckY + 6, rTargetX, rTargetY, 43, 41, -1);
+    drawInkLimb(ctx, neckX + 4, neckY + 6, rElbow.x, rElbow.y, 2, strokeRgb, 1.8);
+    drawInkLimb(ctx, rElbow.x, rElbow.y, rTargetX, rTargetY, 1.5, strokeRgb, 1.75);
+    drawInkHand(ctx, rTargetX, rTargetY, Math.atan2(rTargetY - rElbow.y, rTargetX - rElbow.x), strokeRgb, fillBg);
   }
 
-  const headTilt = isLookingUp
-    ? lerp(-0.1, 0.24, arcEase) + Math.sin(timeSec * 1.4) * 0.025
-    : isWalking
-      ? -0.07 + Math.sin(walkCycle * 0.5) * 0.035
-      : lerp(-0.14, 0.02, arcEase) + Math.sin(timeSec * 1.35) * 0.025;
+  const headTilt =
+    isLookingUp || isArmsOpen
+      ? lerp(-0.06, 0.22, arcEase) + Math.sin(timeSec * 1.4) * 0.022
+      : isWalking
+        ? -0.05 + Math.sin(walkCycle * 2) * 0.022
+        : isContemplating
+          ? lerp(-0.06, 0.05, arcEase) + Math.sin(timeSec * 1.1) * 0.018
+          : lerp(-0.1, 0.02, arcEase) + Math.sin(timeSec * 1.35) * 0.02;
 
-  const lookX = isLookingUp ? -2 : -5;
-  const lookY = isLookingUp ? lerp(2, -7, arcEase) : lerp(3, 1, arcEase);
+  const lookX = isLookingUp || isArmsOpen ? -1 : -3.4;
+  const lookY =
+    isLookingUp || isArmsOpen
+      ? lerp(1.5, -4.0, arcEase)
+      : isContemplating
+        ? lerp(0.8, -1.5, arcEase)
+        : isWalking
+          ? 0.6
+          : lerp(2.0, 0.4, arcEase);
 
   drawSketchbookHead(
     ctx,
@@ -1329,7 +1777,7 @@ function drawSceneOneCharacter(
     fillBg,
   );
 
-  return {handX, handY};
+  return {handX, handY, headX, headY, charX};
 }
 
 /**
@@ -1840,6 +2288,126 @@ function drawSymbolicProp(
     ctx.fillStyle = hexToRgba(accentHex, 0.55);
     ctx.fillRect(x - 8, y - 7, 16, 8);
     ctx.restore();
+  } else if (prop === 'thought_tangle') {
+    // Animated swirling fountain-pen thought tangle cloud floating above head (overthinking / anxiety)
+    drawWatercolorGlow(ctx, x, y, 42, hexToRgba(accentHex, 0.22 * shimmer));
+    const loosen = lerp(1, 1.18, arcEase);
+    const spin = timeSec * 0.85;
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.78)`;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const t = i / 48;
+      const angle = t * Math.PI * 6.4 + spin;
+      const rx = (10 + Math.sin(t * Math.PI * 3 + timeSec * 1.1) * 14 + t * 14) * loosen;
+      const ry = (8 + Math.cos(t * Math.PI * 2.5 - timeSec * 0.9) * 10 + t * 8) * loosen;
+      const px = x + Math.cos(angle) * rx;
+      const py = y + Math.sin(angle) * ry * 0.78;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // Accent tension ribbon thread woven through tangle
+    ctx.strokeStyle = hexToRgba(accentHex, 0.7);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24;
+      const a = t * Math.PI * 4 - spin * 0.7;
+      const px = x + Math.cos(a) * (12 + t * 16);
+      const py = y + Math.sin(a) * (9 + t * 10);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // Small rising thought-bubbles connecting character mind to tangle
+    ctx.fillStyle = `rgba(${strokeRgb}, 0.45)`;
+    ctx.beginPath();
+    ctx.arc(x + 4, y + 26, 2.2, 0, Math.PI * 2);
+    ctx.arc(x + 8, y + 34, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (prop === 'umbrella_rain') {
+    // Minimalist hand-inked umbrella shielding from gentle falling diagonal rain
+    const sway = Math.sin(timeSec * 1.5) * 0.05;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(sway);
+
+    // Handle shaft & curved J-grip
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.9)`;
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.lineTo(0, 38);
+    ctx.arc(5, 38, 5, Math.PI, 0, true);
+    ctx.stroke();
+
+    // Scalloped umbrella canopy
+    ctx.fillStyle = hexToRgba(accentHex, 0.28);
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.92)`;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-46, -6);
+    ctx.quadraticCurveTo(0, -48, 46, -6);
+    ctx.quadraticCurveTo(30, -14, 16, -6);
+    ctx.quadraticCurveTo(0, -14, -16, -6);
+    ctx.quadraticCurveTo(-30, -14, -46, -6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Fine canopy ribs
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.42)`;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, -30);
+    ctx.quadraticCurveTo(-10, -20, -16, -6);
+    ctx.moveTo(0, -30);
+    ctx.quadraticCurveTo(10, -20, 16, -6);
+    ctx.stroke();
+
+    // Animated diagonal rain streaks falling past the umbrella
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.34)`;
+    ctx.lineWidth = 1.2;
+    for (let r = 0; r < 9; r++) {
+      const cycle = (timeSec * 1.7 + r * 0.29) % 1;
+      const rx = -56 + r * 14 - cycle * 12;
+      const ry = -62 + cycle * 110;
+      // Don't draw raindrops underneath the sheltered area
+      if (ry > -6 && Math.abs(rx) < 38) continue;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 3.5, ry + 11);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (prop === 'open_bird') {
+    // Graceful flock of 3 hand-inked soaring birds lifting upward into warm light
+    drawWatercolorGlow(ctx, x + 10, y - 10, 48, hexToRgba(accentHex, 0.25 * shimmer));
+    const birds: Array<[number, number, number, number]> = [
+      [-28, 12, 1.0, 0],
+      [6, -6, 1.15, 1.2],
+      [36, -24, 0.82, 2.3],
+    ];
+    for (const [bx0, by0, sc, phase] of birds) {
+      const lift = lerp(16, -24, arcEase);
+      const bx = x + bx0 + lerp(-12, 18, arcEase) + Math.sin(timeSec * 1.3 + phase) * 4;
+      const by = y + by0 + lift + Math.cos(timeSec * 1.8 + phase) * 3;
+      const flap = Math.sin(timeSec * 5.2 + phase) * 7 * sc;
+
+      ctx.strokeStyle = `rgba(${strokeRgb}, 0.88)`;
+      ctx.lineWidth = 2.0 * sc;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx - 16 * sc, by - 5 * sc + flap);
+      ctx.quadraticCurveTo(bx - 7 * sc, by - 12 * sc + flap * 0.35, bx, by);
+      ctx.quadraticCurveTo(bx + 7 * sc, by - 12 * sc + flap * 0.35, bx + 16 * sc, by - 5 * sc + flap);
+      ctx.stroke();
+    }
   } else if (prop === 'bridge_path') {
     // Minimalist arched stone bridge symbol
     ctx.strokeStyle = `rgba(${strokeRgb}, 0.88)`;
@@ -2368,6 +2936,140 @@ function drawDynamicSettingBackdrop(
     ctx.moveTo(archLeft + archW - inset - 8 * scaleFactor, archTop + archR);
     ctx.lineTo(archLeft + archW + 10 * scaleFactor, archTop + archR);
     ctx.stroke();
+  } else if (setting === 'rainy_window') {
+    // Tall poetic window frame with animated diagonal falling rain streaks & soft cool-warm interior glow
+    const winW = width * 0.62;
+    const winH = Math.min(340 * scaleFactor, groundY - visualTopY - 26 * scaleFactor);
+    const winLeft = (width - winW) / 2;
+    const winTop = Math.max(visualTopY + 12 * scaleFactor, groundY - winH - 36 * scaleFactor);
+
+    // Subtle cool-warm twilight glass wash
+    const glassGrad = ctx.createLinearGradient(winLeft, winTop, winLeft, winTop + winH);
+    glassGrad.addColorStop(0, 'rgba(30, 41, 59, 0.14)');
+    glassGrad.addColorStop(1, hexToRgba(accentHex, 0.12));
+    ctx.fillStyle = glassGrad;
+    ctx.fillRect(winLeft, winTop, winW, winH);
+
+    // Soft window glow bleeding onto floor
+    const floorGlow = ctx.createLinearGradient(width * 0.5, winTop + winH, width * 0.5, groundY + 40 * scaleFactor);
+    floorGlow.addColorStop(0, hexToRgba(accentHex, 0.14 * pulse));
+    floorGlow.addColorStop(1, 'rgba(244, 237, 224, 0)');
+    ctx.fillStyle = floorGlow;
+    ctx.beginPath();
+    ctx.moveTo(winLeft + 16 * scaleFactor, winTop + winH);
+    ctx.lineTo(winLeft + winW - 16 * scaleFactor, winTop + winH);
+    ctx.lineTo(winLeft + winW + 46 * scaleFactor, groundY + 34 * scaleFactor);
+    ctx.lineTo(winLeft - 46 * scaleFactor, groundY + 34 * scaleFactor);
+    ctx.closePath();
+    ctx.fill();
+
+    // Animated diagonal rain streaks clipped inside window glass
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(winLeft + 4 * scaleFactor, winTop + 4 * scaleFactor, winW - 8 * scaleFactor, winH - 8 * scaleFactor);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.26)';
+    ctx.lineWidth = 1.4 * scaleFactor;
+    for (let r = 0; r < 26; r++) {
+      const speed = 0.65 + (r % 4) * 0.18;
+      const cycle = (timeSec * speed + r * 0.23) % 1;
+      const rx = winLeft + ((r * 37) % Math.round(winW)) - cycle * 32 * scaleFactor;
+      const ry = winTop - 20 * scaleFactor + cycle * (winH + 40 * scaleFactor);
+      const len = (18 + (r % 3) * 10) * scaleFactor;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 5 * scaleFactor, ry + len);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Crisp outer window frame & cross mullions
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.58)';
+    ctx.lineWidth = 2.6 * scaleFactor;
+    ctx.strokeRect(winLeft, winTop, winW, winH);
+
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.42)';
+    ctx.lineWidth = 1.8 * scaleFactor;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.5, winTop);
+    ctx.lineTo(width * 0.5, winTop + winH);
+    ctx.moveTo(winLeft, winTop + winH * 0.48);
+    ctx.lineTo(winLeft + winW, winTop + winH * 0.48);
+    ctx.stroke();
+
+    // Window sill ledge
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.65)';
+    ctx.lineWidth = 3.0 * scaleFactor;
+    ctx.beginPath();
+    ctx.moveTo(winLeft - 18 * scaleFactor, winTop + winH + 4 * scaleFactor);
+    ctx.lineTo(winLeft + winW + 18 * scaleFactor, winTop + winH + 4 * scaleFactor);
+    ctx.stroke();
+  } else if (setting === 'open_threshold') {
+    // Luminous open doorway opening onto a calm dawn horizon with expanding floor light path
+    const doorW = width * 0.48;
+    const doorH = Math.min(350 * scaleFactor, groundY - visualTopY - 8 * scaleFactor);
+    const doorLeft = (width - doorW) / 2;
+    const doorTop = groundY - doorH;
+
+    // Warm radiant sky inside open threshold
+    const skyGrad = ctx.createLinearGradient(width * 0.5, doorTop, width * 0.5, groundY);
+    skyGrad.addColorStop(0, hexToRgba(accentHex, 0.24 * pulse));
+    skyGrad.addColorStop(0.65, hexToRgba(accentHex, 0.1));
+    skyGrad.addColorStop(1, 'rgba(244, 237, 224, 0.04)');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(doorLeft, doorTop, doorW, doorH);
+
+    // Rising sun orb inside open doorway
+    const sunY = doorTop + doorH * 0.44;
+    drawWatercolorGlow(ctx, width * 0.5, sunY, 120 * scaleFactor * pulse, hexToRgba(accentHex, 0.34));
+    ctx.fillStyle = hexToRgba(accentHex, 0.36);
+    ctx.beginPath();
+    ctx.arc(width * 0.5, sunY, 34 * scaleFactor, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Gentle distant rolling hills visible through threshold
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.36)';
+    ctx.lineWidth = 1.6 * scaleFactor;
+    ctx.beginPath();
+    ctx.moveTo(doorLeft + 4 * scaleFactor, groundY - 58 * scaleFactor);
+    ctx.quadraticCurveTo(width * 0.5, groundY - 94 * scaleFactor, doorLeft + doorW - 4 * scaleFactor, groundY - 52 * scaleFactor);
+    ctx.stroke();
+
+    // Expanding golden light wedge pouring across floor into foreground
+    const wedge = ctx.createLinearGradient(width * 0.5, groundY, width * 0.5, groundY + 110 * scaleFactor);
+    wedge.addColorStop(0, hexToRgba(accentHex, 0.24 * pulse));
+    wedge.addColorStop(1, 'rgba(244, 237, 224, 0)');
+    ctx.fillStyle = wedge;
+    ctx.beginPath();
+    ctx.moveTo(doorLeft, groundY);
+    ctx.lineTo(doorLeft + doorW, groundY);
+    ctx.lineTo(doorLeft + doorW + 96 * scaleFactor, groundY + 100 * scaleFactor);
+    ctx.lineTo(doorLeft - 96 * scaleFactor, groundY + 100 * scaleFactor);
+    ctx.closePath();
+    ctx.fill();
+
+    // Minimalist hand-inked doorway frame + slightly ajar door leaf on right
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.62)';
+    ctx.lineWidth = 2.6 * scaleFactor;
+    ctx.beginPath();
+    ctx.moveTo(doorLeft, groundY + 4 * scaleFactor);
+    ctx.lineTo(doorLeft, doorTop);
+    ctx.lineTo(doorLeft + doorW, doorTop);
+    ctx.lineTo(doorLeft + doorW, groundY + 4 * scaleFactor);
+    ctx.stroke();
+
+    // Slightly swung-open door panel for depth
+    ctx.fillStyle = 'rgba(24, 24, 27, 0.06)';
+    ctx.strokeStyle = 'rgba(24, 24, 27, 0.42)';
+    ctx.lineWidth = 1.8 * scaleFactor;
+    ctx.beginPath();
+    ctx.moveTo(doorLeft + doorW, doorTop);
+    ctx.lineTo(doorLeft + doorW + 44 * scaleFactor, doorTop + 18 * scaleFactor);
+    ctx.lineTo(doorLeft + doorW + 44 * scaleFactor, groundY + 16 * scaleFactor);
+    ctx.lineTo(doorLeft + doorW, groundY + 4 * scaleFactor);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   ctx.restore();
@@ -2381,68 +3083,138 @@ function drawCompanionFigure(
   seated: boolean,
   timeSec: number,
   accentHex: string,
+  mood: SceneMood = 'quiet',
 ) {
   ctx.save();
-  const dir = facingLeft ? -1 : 1;
-  const breath = Math.sin(timeSec * 1.8 + 1.2) * 1.4;
+  const isDistant = !seated && (mood === 'tense' || mood === 'melancholic');
+  const dir = isDistant ? 1 : facingLeft ? -1 : 1;
+  const shiftX = isDistant ? 24 : 0;
+  const px = cx + shiftX;
+  const breath = Math.sin(timeSec * 1.75 + 1.3) * 1.6;
   const strokeRgb = '24, 24, 27';
+  const fillBg = '#F4EDE0';
+  const companionBlink = computeSmoothBlink(timeSec, 1.85);
+  const compHeadR = 23;
+
+  // Companion facial expression helper matching hero's refined sketchbook ink eyes, brows & mouth
+  const drawCompanionHead = (hx: number, hy: number) => {
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(isDistant ? 0.08 : dir * -0.04 + Math.sin(timeSec * 1.2 + 0.8) * 0.02);
+
+    ctx.fillStyle = fillBg;
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.92)`;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, compHeadR * 1.02, compHeadR * 0.96, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Eyes with catchlight + smooth blink
+    const eyeShiftX = dir * 3.4;
+    const lEyeX = -5.6 + eyeShiftX;
+    const rEyeX = 5.2 + eyeShiftX;
+    const eyeY = 1.6;
+    const eyeOpen = (mood === 'luminous' && seated ? 0.2 : 0.82) * (1 - companionBlink);
+
+    ctx.lineCap = 'round';
+    ctx.fillStyle = '#18181B';
+    ctx.strokeStyle = `rgba(${strokeRgb}, 0.9)`;
+    for (const ex of [lEyeX, rEyeX]) {
+      if (eyeOpen < 0.25) {
+        ctx.lineWidth = 1.45;
+        ctx.beginPath();
+        if (mood === 'luminous' || seated) {
+          ctx.moveTo(ex - 2.6, eyeY + 0.4);
+          ctx.quadraticCurveTo(ex, eyeY - 1.6, ex + 2.6, eyeY + 0.4);
+        } else {
+          ctx.moveTo(ex - 2.6, eyeY - 0.2);
+          ctx.quadraticCurveTo(ex, eyeY + 1.5, ex + 2.6, eyeY - 0.2);
+        }
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.ellipse(ex, eyeY, 2.0, 2.5 * eyeOpen, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = fillBg;
+        ctx.beginPath();
+        ctx.arc(ex - 0.65, eyeY - 0.7, 0.75, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#18181B';
+      }
+    }
+
+    // Soft mood-matched mouth
+    const mx = (lEyeX + rEyeX) / 2;
+    const my = eyeY + 7.2;
+    const curve =
+      mood === 'luminous' || seated
+        ? 0.48
+        : mood === 'melancholic' || mood === 'tense'
+          ? -0.35
+          : 0.1;
+    ctx.lineWidth = 1.45;
+    ctx.beginPath();
+    ctx.moveTo(mx - 3.3, my - curve * 1.0);
+    ctx.quadraticCurveTo(mx, my + curve * 2.2, mx + 3.3, my - curve * 1.0);
+    ctx.stroke();
+    ctx.restore();
+  };
 
   if (seated) {
-    // Peaceful seated minimalist companion across from the main character
-    const hipY = groundY - 26;
-    const shoulderY = hipY - 58 + breath;
-    const headY = shoulderY - 24;
+    // Peaceful seated minimalist companion with cohesive sketchbook tunic & soft hands/feet
+    const hemY = groundY - 22;
+    const neckY = hemY - 72 + breath;
+    const headY = neckY - compHeadR + 2;
 
-    drawInkLimb(ctx, cx, shoulderY, cx, hipY, dir * 2, strokeRgb, 2.3);
-    // Seated knees
-    drawInkLimb(ctx, cx, hipY, cx + dir * 24, hipY + 4, -2, strokeRgb, 2.2);
-    drawInkLimb(ctx, cx + dir * 24, hipY + 4, cx + dir * 20, groundY, 2, strokeRgb, 2.2);
-    drawInkLimb(ctx, cx, hipY, cx - dir * 18, hipY + 8, 2, strokeRgb, 2.0);
-    // Arms resting calmly
-    drawInkLimb(ctx, cx, shoulderY + 6, cx + dir * 18, shoulderY + 34, dir * 4, strokeRgb, 2.1);
-    drawInkLimb(ctx, cx, shoulderY + 6, cx - dir * 10, shoulderY + 36, -dir * 3, strokeRgb, 2.0);
+    drawInkLimb(ctx, px, hemY - 4, px + dir * 28, groundY - 10, -2, strokeRgb, 1.9);
+    drawInkLimb(ctx, px + dir * 28, groundY - 10, px + dir * 10, groundY - 3, 2, strokeRgb, 1.85);
+    drawInkFoot(ctx, px + dir * 10, groundY - 3, dir, 0.05, strokeRgb, fillBg);
 
-    // Head with serene closed eyes
-    ctx.fillStyle = '#F4EDE0';
-    ctx.strokeStyle = `rgba(${strokeRgb}, 0.92)`;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(cx, headY, 19, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    drawSketchbookTunic(ctx, px + dir * 4, neckY, px, hemY, 5.5, 16, strokeRgb, fillBg);
 
-    // Gentle expression
-    ctx.strokeStyle = `rgba(${strokeRgb}, 0.85)`;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx + dir * 4, headY - 1, 3.2, 0.1 * Math.PI, 0.9 * Math.PI);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx + dir * 5, headY + 6, 4.5, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.stroke();
+    const handFX = px + dir * 24;
+    const handFY = hemY - 6;
+    const elbowF = solveTwoBoneIK(px + dir * 2, neckY + 6, handFX, handFY, 36, 34, dir === -1 ? -1 : 1);
+    drawInkLimb(ctx, px + dir * 2, neckY + 6, elbowF.x, elbowF.y, dir * 2, strokeRgb, 1.8);
+    drawInkLimb(ctx, elbowF.x, elbowF.y, handFX, handFY, dir, strokeRgb, 1.75);
+    drawInkHand(ctx, handFX, handFY, 0, strokeRgb, fillBg);
+
+    drawCompanionHead(px + dir * 5, headY);
   } else {
-    // Quiet standing companion in silhouette harmony
-    const hipY = groundY - 58;
-    const shoulderY = hipY - 62 + breath;
-    const headY = shoulderY - 24;
+    // Cohesive standing companion with sketchbook tunic, grounded feet, IK arms & expressive face
+    const hemY = groundY - 96;
+    const neckY = hemY - 74 + breath;
+    const headY = neckY - compHeadR + 2;
 
-    drawInkLimb(ctx, cx, shoulderY, cx, hipY, dir * 1.5, strokeRgb, 2.2);
-    drawInkLimb(ctx, cx, hipY, cx - 8, groundY, 2, strokeRgb, 2.2);
-    drawInkLimb(ctx, cx, hipY, cx + 10, groundY, -2, strokeRgb, 2.2);
-    drawInkLimb(ctx, cx, shoulderY + 6, cx + dir * 20, shoulderY + 38, dir * 3, strokeRgb, 2.0);
-    drawInkLimb(ctx, cx, shoulderY + 6, cx - dir * 8, shoulderY + 42, -dir * 2, strokeRgb, 2.0);
+    const footL = px - 10;
+    const footR = px + 10;
+    drawInkLimb(ctx, px - 6, hemY, footL, groundY - 3, -1, strokeRgb, 1.85);
+    drawInkLimb(ctx, px + 6, hemY, footR, groundY - 3, 1, strokeRgb, 1.85);
+    drawInkFoot(ctx, footL, groundY - 3, dir, 0.03, strokeRgb, fillBg);
+    drawInkFoot(ctx, footR, groundY - 3, dir, 0.03, strokeRgb, fillBg);
 
-    ctx.fillStyle = '#F4EDE0';
-    ctx.strokeStyle = `rgba(${strokeRgb}, 0.9)`;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(cx, headY, 18.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    drawSketchbookTunic(ctx, px + dir * 3, neckY, px, hemY, 5.5, 16, strokeRgb, fillBg);
+
+    const handFX = px + dir * 16;
+    const handFY = hemY - 6;
+    const elbowF = solveTwoBoneIK(px + dir * 2, neckY + 6, handFX, handFY, 38, 36, dir === -1 ? -1 : 1);
+    drawInkLimb(ctx, px + dir * 2, neckY + 6, elbowF.x, elbowF.y, dir * 1.5, strokeRgb, 1.8);
+    drawInkLimb(ctx, elbowF.x, elbowF.y, handFX, handFY, dir, strokeRgb, 1.75);
+    drawInkHand(ctx, handFX, handFY, Math.PI / 2, strokeRgb, fillBg);
+
+    const handBX = px - dir * 12;
+    const handBY = hemY - 4;
+    drawInkLimb(ctx, px - dir * 2, neckY + 6, handBX, handBY, -dir * 2, strokeRgb, 1.75);
+    drawInkHand(ctx, handBX, handBY, Math.PI / 2, strokeRgb, fillBg);
+
+    drawCompanionHead(px + dir * 3, headY);
   }
 
-  // Subtle shared warmth halo between the two figures
-  drawWatercolorGlow(ctx, cx + dir * 32, groundY - 60, 44, hexToRgba(accentHex, 0.14));
+  // Subtle shared warmth halo between the two figures when emotionally connected
+  if (!isDistant) {
+    drawWatercolorGlow(ctx, px + dir * 32, groundY - 64, 44, hexToRgba(accentHex, 0.14));
+  }
   ctx.restore();
 }
 
@@ -3038,6 +3810,8 @@ export function drawAnimatedSketchScene(
     sceneIndex?: number;
     /** feeling of the hero at this moment (from the narration text) */
     face?: FaceParams;
+    /** optional narration/caption text used to derive facial emotion when face is omitted */
+    text?: string;
   },
   timeSec = 0,
 ) {
@@ -3059,108 +3833,148 @@ export function drawAnimatedSketchScene(
   const scaleFactor = Math.min(width / 720, height / 1280);
   const centerX = width / 2;
   const groundY = Math.round(height * REELS_FRAME_LAYOUT.GROUND_Y_RATIO);
+  const resolvedMood: SceneMood =
+    options.mood ??
+    (options.pose === 'looking_up_light' || options.sceneId === 5
+      ? 'luminous'
+      : 'quiet');
 
-  if (density === 'lino_woodcut') {
-    drawLinoWoodcutScene(
-      ctx,
-      {
-        pose: options.pose,
-        prop: options.prop,
-        sceneId: options.sceneId,
-        accentHex: palette.accentHex,
-        accentSoft: palette.accentSoft,
-        sceneProgress,
-      },
-      width,
-      height,
-      groundY,
-      scaleFactor,
-      rand,
+  activeFace =
+    options.face ??
+    getFaceParams(
+      inferSceneEmotion({
+        text: options.text ?? '',
+        mood: resolvedMood,
+        isFinalScene: options.sceneId === 5,
+      }),
+      sceneProgress,
       timeSec,
     );
-  } else if (density === 'cinematic_horizon') {
-    drawCinematicHorizonScene(
-      ctx,
-      {
-        pose: options.pose,
-        prop: options.prop,
-        sceneId: options.sceneId,
-        accentHex: palette.accentHex,
-        accentSoft: palette.accentSoft,
-        sceneProgress,
-      },
-      width,
-      height,
-      groundY,
-      scaleFactor,
-      rand,
-      timeSec,
-    );
-  } else {
-    const activeSetting: SceneSetting = options.setting ?? 'minimal_paper';
-    const activeMood: SceneMood =
-      options.mood ??
-      (options.pose === 'looking_up_light' || options.sceneId === 5
-        ? 'luminous'
-        : 'quiet');
 
-    if (density === 'dynamic' || options.setting) {
-      drawDynamicSettingBackdrop(
+  try {
+    if (density === 'lino_woodcut') {
+      drawLinoWoodcutScene(
         ctx,
-        activeSetting,
-        activeMood,
-        palette.accentHex,
+        {
+          pose: options.pose,
+          prop: options.prop,
+          sceneId: options.sceneId,
+          accentHex: palette.accentHex,
+          accentSoft: palette.accentSoft,
+          sceneProgress,
+        },
         width,
         height,
         groundY,
         scaleFactor,
+        rand,
         timeSec,
       );
-    } else if (options.pose === 'looking_up_light' || options.sceneId === 5) {
-      const glowPulse = 1 + 0.08 * Math.sin(timeSec * 1.5);
+    } else if (density === 'cinematic_horizon') {
+      drawCinematicHorizonScene(
+        ctx,
+        {
+          pose: options.pose,
+          prop: options.prop,
+          sceneId: options.sceneId,
+          accentHex: palette.accentHex,
+          accentSoft: palette.accentSoft,
+          sceneProgress,
+        },
+        width,
+        height,
+        groundY,
+        scaleFactor,
+        rand,
+        timeSec,
+      );
+    } else {
+      const activeSetting: SceneSetting = options.setting ?? 'minimal_paper';
+      const activeMood: SceneMood = resolvedMood;
+
+      if (density === 'dynamic' || options.setting) {
+        drawDynamicSettingBackdrop(
+          ctx,
+          activeSetting,
+          activeMood,
+          palette.accentHex,
+          width,
+          height,
+          groundY,
+          scaleFactor,
+          timeSec,
+        );
+      } else if (options.pose === 'looking_up_light' || options.sceneId === 5) {
+        const glowPulse = 1 + 0.08 * Math.sin(timeSec * 1.5);
+        ctx.save();
+        const shaftGrad = ctx.createLinearGradient(width * 0.72, 0, centerX, groundY);
+        shaftGrad.addColorStop(0, hexToRgba(palette.accentHex, 0.14 * glowPulse));
+        shaftGrad.addColorStop(1, 'rgba(244, 237, 224, 0)');
+        ctx.fillStyle = shaftGrad;
+        ctx.beginPath();
+        ctx.moveTo(width * 0.56, 0);
+        ctx.lineTo(width * 0.88, 0);
+        ctx.lineTo(centerX + 170 * scaleFactor, groundY);
+        ctx.lineTo(centerX - 130 * scaleFactor, groundY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
       ctx.save();
-      const shaftGrad = ctx.createLinearGradient(width * 0.72, 0, centerX, groundY);
-      shaftGrad.addColorStop(0, hexToRgba(palette.accentHex, 0.14 * glowPulse));
-      shaftGrad.addColorStop(1, 'rgba(244, 237, 224, 0)');
-      ctx.fillStyle = shaftGrad;
-      ctx.beginPath();
-      ctx.moveTo(width * 0.56, 0);
-      ctx.lineTo(width * 0.88, 0);
-      ctx.lineTo(centerX + 170 * scaleFactor, groundY);
-      ctx.lineTo(centerX - 130 * scaleFactor, groundY);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
+      const hasCompanion = Boolean(options.companion);
+      const heroScale = scaleFactor * (hasCompanion ? 1.24 : 1.48);
+      const primaryX = hasCompanion ? centerX - 88 * scaleFactor : centerX;
 
-    ctx.save();
-    const hasCompanion = Boolean(options.companion);
-    const heroScale = scaleFactor * (hasCompanion ? 1.24 : 1.48);
-    const primaryX = hasCompanion ? centerX - 88 * scaleFactor : centerX;
+      ctx.translate(primaryX, groundY);
+      ctx.scale(heroScale, heroScale);
+      ctx.translate(-primaryX, -groundY);
 
-    ctx.translate(primaryX, groundY);
-    ctx.scale(heroScale, heroScale);
-    ctx.translate(-primaryX, -groundY);
-
-    activeFace = options.face ?? null;
-    const handCoords = drawSceneOneCharacter(
-      ctx,
-      options.pose,
-      options.prop,
-      primaryX,
-      groundY,
-      rand,
-      timeSec,
-      '24, 24, 27',
-      '#18181B',
-      sceneProgress,
-      palette.accentHex,
-      '#F4EDE0',
-    );
-    activeFace = null;
+      const handCoords = drawSceneOneCharacter(
+        ctx,
+        options.pose,
+        options.prop,
+        primaryX,
+        groundY,
+        rand,
+        timeSec,
+        '24, 24, 27',
+        '#18181B',
+        sceneProgress,
+        palette.accentHex,
+        '#F4EDE0',
+      );
     if (!handCoords.propHandledInline) {
-      const propX = hasCompanion ? primaryX + 74 : handCoords.handX;
-      const propY = hasCompanion && activeSetting === 'tea_room' ? groundY - 20 : handCoords.handY;
+      // Natural spatial anchoring: place environmental & overhead symbols in the world,
+      // while hand-held props rest naturally in or beside the stick figure's hands.
+      let propX = hasCompanion ? primaryX + 74 : handCoords.handX;
+      let propY =
+        hasCompanion && activeSetting === 'tea_room'
+          ? groundY - 20
+          : handCoords.handY;
+
+      if (options.prop === 'thought_tangle') {
+        propX = handCoords.headX - 8;
+        propY = handCoords.headY - 56;
+      } else if (options.prop === 'open_bird') {
+        propX = hasCompanion ? primaryX + 68 : primaryX - 64;
+        propY = Math.min(handCoords.headY - 46, groundY - 235);
+      } else if (options.prop === 'sun_leaves') {
+        propX = primaryX - 84;
+        propY = Math.min(handCoords.headY - 32, groundY - 225);
+      } else if (
+        options.prop === 'lighthouse_beam' ||
+        options.prop === 'mountain_flag' ||
+        options.prop === 'boulder_hill' ||
+        options.prop === 'bridge_path'
+      ) {
+        propX = hasCompanion ? primaryX + 74 : primaryX - 92;
+        propY = groundY - 24;
+      } else if (options.prop === 'umbrella_rain') {
+        propX = handCoords.handX;
+        propY = handCoords.handY - 34;
+      }
+
       drawSymbolicProp(
         ctx,
         options.prop,
@@ -3181,12 +3995,18 @@ export function drawAnimatedSketchScene(
         primaryX + 148,
         groundY,
         true,
-        activeSetting === 'tea_room' || options.pose === 'sitting_looking',
+        activeSetting === 'tea_room' ||
+          options.pose === 'sitting_looking' ||
+          options.pose === 'sitting_hunched',
         timeSec,
         palette.accentHex,
+        activeMood,
       );
     }
-    ctx.restore();
+      ctx.restore();
+    }
+  } finally {
+    activeFace = null;
   }
 
   if (timeSec > 0) {
@@ -3211,6 +4031,7 @@ export function renderSketchFrameDataUrl(options: {
   setting?: SceneSetting;
   companion?: boolean;
   mood?: SceneMood;
+  text?: string;
   seedOffset?: number;
   width?: number;
   height?: number;

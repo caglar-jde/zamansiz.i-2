@@ -42,11 +42,11 @@ const LEXICON: Record<CharacterEmotion, string[]> = {
   anxious: [
     'kork', 'kaygı', 'endişe', 'panik', 'telaş', 'yetiş', 'yetişeme', 'kaç', 'koş', 'nefes',
     'boğul', 'sıkış', 'baskı', 'tehlike', 'titre', 'gergin', 'huzursuz', 'uykusuz', 'saat',
-    'zaman daral', 'acele', 'kontrol',
+    'zaman daral', 'acele', 'kontrol', 'aşırı düşün', 'bunal', 'daral', 'stres', 'karmaşa',
   ],
   defiant: [
     'öfke', 'isyan', 'yeter', 'haksız', 'kızgın', 'nefret', 'bağır', 'sitem', 'ihanet',
-    'yalan', 'hesap', 'savaş', 'direnc', 'diren', 'kır şu', 'reddet', 'asla',
+    'yalan', 'hesap', 'savaş', 'direnc', 'diren', 'kır şu', 'reddet', 'asla', 'maske',
   ],
   reflective: [
     'neden', 'niçin', 'nasıl', 'belki', 'sor', 'düşün', 'acaba', 'anla', 'merak', 'bil',
@@ -54,7 +54,8 @@ const LEXICON: Record<CharacterEmotion, string[]> = {
   ],
   serene: [
     'huzur', 'kabul', 'bırak', 'sakin', 'dingin', 'şükür', 'teslim', 'affet', 'sükût',
-    'sükûnet', 'sessizlik', 'akış', 'yavaş', 'nefes al', 'dinlen', 'olduğu gibi',
+    'sükûnet', 'sessizlik', 'akış', 'yavaş', 'nefes al', 'dinlen', 'olduğu gibi', 'hafifle',
+    'rahatla', 'ferah',
   ],
   hopeful: [
     'umut', 'ışık', 'yeniden', 'başla', 'iyileş', 'güzel', 'değer', 'sevgi', 'sev', 'filiz',

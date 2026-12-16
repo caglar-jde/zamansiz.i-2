@@ -122,3 +122,114 @@ test('getRecommendedPropsForScene returns 5 unique scenario-linked symbols with 
   assert.ok(relationRecs.some((r) => r.prop === 'heart_thread'));
 });
 
+test('inferThemeCategoryFromContent automatically picks fitting ThemeCategory from Turkish topics', async () => {
+  const {inferThemeCategoryFromContent} = await import('./sceneVisuals');
+
+  assert.equal(
+    inferThemeCategoryFromContent({
+      topic: 'Sürekli Aşırı Düşünmekten Yorulan Zihin',
+      scenes: [{voiceover: 'Kaygı ve zihinsel yorgunluk gece uyutmuyor.'}],
+    }),
+    'psikoloji',
+  );
+  assert.equal(
+    inferThemeCategoryFromContent({
+      topic: 'Kintsugi: Kırık Parçaları Altınla Onarmak',
+    }),
+    'japon',
+  );
+  assert.equal(
+    inferThemeCategoryFromContent({
+      topic: 'Marcus Aurelius ve Stoacı İrade Disiplini',
+    }),
+    'stoacilik',
+  );
+  assert.equal(
+    inferThemeCategoryFromContent({
+      topic: 'Çocuklukta Anne ve Baba İle Öğrendiğimiz Sessizlik',
+    }),
+    'aile',
+  );
+  assert.equal(
+    inferThemeCategoryFromContent({
+      topic: 'Kalabalıkta Yalnız Kalmak ve Anlaşılmamak',
+    }),
+    'yalnizlik',
+  );
+});
+
+test('blocks Kintsugi ceramic bowls on unrelated topics even if AI explicitly suggests bowl_gold', () => {
+  const spec = deriveSceneVisualPlan({
+    topic: 'Sürekli Aşırı Düşünmek Neden Seni Tüketiyor?',
+    caption: 'Kafanın içindeki bitmeyen senaryolar seni gece boyunca yoruyor.',
+    voiceover: 'Kafanın içindeki bitmeyen senaryolar seni gece boyunca yoruyor.',
+    category: 'psikoloji',
+    sceneIndex: 1,
+    explicitProp: 'bowl_gold',
+  });
+  assert.notEqual(spec.prop, 'bowl_gold');
+  assert.notEqual(spec.prop, 'bowl_broken');
+  assert.notEqual(spec.prop, 'bowl_whole');
+  assert.equal(spec.prop, 'thought_tangle');
+  assert.equal(spec.pose, 'sitting_hunched');
+});
+
+test('environmental props never pair with awkward standing_holding pose', () => {
+  const spec = deriveSceneVisualPlan({
+    topic: 'Hayatta Yön Bulmak',
+    caption: 'Karanlıkta uzaktaki deniz feneri sana rehber ışığı olur.',
+    voiceover: 'Karanlıkta uzaktaki deniz feneri sana rehber ışığı olur.',
+    category: 'hayat_dersi',
+    sceneIndex: 3,
+    explicitProp: 'lighthouse_beam',
+    explicitPose: 'standing_holding',
+  });
+  assert.equal(spec.prop, 'lighthouse_beam');
+  assert.notEqual(spec.pose, 'standing_holding');
+});
+
+test('deriveStoryVisualPlans creates a 5-scene visual arc without repeating consecutive settings or props', async () => {
+  const {deriveStoryVisualPlans} = await import('./sceneVisuals');
+
+  const plans = deriveStoryVisualPlans({
+    topic: 'Sürekli İyiyim Demek Seni Nasıl Sessizce Tüketiyor?',
+    category: 'psikoloji',
+    scenes: [
+      {
+        title: 'Sessiz Maske',
+        voiceover: 'Herkese iyiyim diyerek taktığın maske seni içten içe yoruyor.',
+      },
+      {
+        title: 'Gece Düğümü',
+        voiceover: 'Gece pencereden yağmuru izlerken kafanın içindeki kaygı susmuyor.',
+      },
+      {
+        title: 'Kendinle Yüzleşme',
+        voiceover: 'Aynada gördüğün yorgun yüzle artık dürüstçe yüzleşme vakti.',
+      },
+      {
+        title: 'Sınır ve Denge',
+        voiceover: 'İnsanlara hayır diyebilmek bencilce değil, sağlıklı bir dengedir.',
+      },
+      {
+        title: 'Özgür Nefes',
+        voiceover: 'Yükü bıraktığın an zihnin hafifler ve yeniden özgürce nefes alırsın.',
+      },
+    ],
+  });
+
+  assert.equal(plans.length, 5);
+  assert.equal(new Set(plans.map((p) => p.prop)).size, 5);
+  for (let i = 1; i < plans.length; i++) {
+    assert.notEqual(
+      plans[i].setting,
+      plans[i - 1].setting,
+      `Scene ${i + 1} should not repeat Scene ${i}'s setting`,
+    );
+  }
+  assert.equal(plans[0].prop, 'mask_truth');
+  assert.equal(plans[4].prop, 'open_bird');
+  assert.equal(plans[4].pose, 'arms_open_release');
+});
+
+

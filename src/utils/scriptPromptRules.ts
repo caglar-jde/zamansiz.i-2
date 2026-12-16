@@ -4,7 +4,22 @@ export type ScriptHookStyle = 'question' | 'philosopher_quote' | 'confrontation'
  * Cache version for `/api/generate-script`.
  * Bump whenever the prompt strategy changes so stale cached scripts are bypassed.
  */
-export const SCRIPT_PROMPT_VERSION = 12;
+export const SCRIPT_PROMPT_VERSION = 13;
+
+export const VISUAL_STAGING_PROMPT_RULES = [
+  'SAHNE BAZLI OTOMATİK GÖRSEL, ÇÖP ADAM ANİMASYONU VE RENK ATMOSFERİ YÖNETİMİ (ÇOK ÖNEMLİ):',
+  '- Görselleri rastgele veya süs olsun diye seçme; her sahnenin metnindeki somut duygu, eylem ve sembolle %100 mantıklı ve anlamlı biçimde eşleştir.',
+  '- "suggestedCategory" (Videonun otomatik renk atmosferi ve teması): Hikâyenin asıl alanına göre ŞU 12 DEĞERDEN EN UYGUN TEK BİRİNİ seç: filozof, stoacilik, varolus, psikoloji, sosyal_deneyler, iliskiler, yalnizlik, aile, hayat_dersi, japon, dogu, tarih.',
+  '- "setting" (Sahne mekânı — 5 sahne boyunca arka arkaya aynı mekânı TEKRARLAMA, görsel yolculuk kur):',
+  '  • minimal_paper (sade odak, tekil güçlü kavram), tea_room (karşılıklı sohbet, aile, samimiyet, çay), mountain_path (mücadele, yolculuk, tırmanış, hedef), arch_study (felsefe, kitap, bilgelik, derin düşünce), city_dusk (kalabalık, telefon, modern yorgunluk, hız), quiet_water (içsel yüzleşme, ayna, sessizlik, geçmiş), misty_forest (sabır, doğa, iyileşme, büyüme), rainy_window (yalnızlık, hüzün, gece kaygısı, aşırı düşünme, yas), open_threshold (bırakmak, özgürleşme, yeni karar, aydınlık final).',
+  '- "pose" (Çöp adam karakter duruşu ve animasyonu — metnin duygusuna birebir uyumlu olsun):',
+  '  • standing_holding (elinde somut küçük obje tutan: fener, kum saati, maske, telefon, ayna, anahtar, şemsiye), standing_contemplating (manzara/ufuk/köprü/fener/dağ gibi büyük sembolleri sakin biçimde izleyen), sitting_looking (oturup düşünen/sohbet eden), sitting_hunched (dizlerini kendine çekip kapanmış — aşırı düşünme, kaygı, yorgunluk, hüzün, çöküş), kneeling_mending (diz çöküp kırık parçayı onaran), desk_creating (masada yazan/çizen/üreten), walking_contemplating (yolda/şehirde/yağmurda yürüyen), looking_up_light (yukarıdaki ışığa/umuda bakan), arms_open_release (kollarını açıp hafifleyen, özgürleşen final duruşu).',
+  '- "prop" (Sembolik obje — 5 sahnede aynı objeyi TEKRARLAMA; sahnedeki somut anlama göre seç):',
+  '  • thought_tangle (aşırı düşünme, kaygı, zihin gürültüsü, stres), umbrella_rain (yağmur, hüzün, gözyaşı, zor anda korunma), open_bird (bırakmak, özgürlük, hafifleme, huzur), phone_glow (telefon, bildirim, dijital tükenmişlik), mask_truth (maske takmak, "iyiyim" demek, rol yapmak, bastırma), mirror_reflection (kendinle yüzleşme, gölge, öz farkındalık), hourglass (zaman, geç kalmak, ömür, erteleme), compass_needle (yön arayışı, karar, kaybolma), balance_scale (sınır koymak, denge, bedel), key_threshold (yeni kapı, çıkış, karar eşiği), heart_thread (sevgi, bağlanma, ilişki, kırgınlık), tea_bowl (sohbet, sıcaklık, birlikte olma), bridge_path (iki insan arası mesafe/köprü, empati), book_pages (felsefe, bilgelik, öğrenme), lantern_light (karanlıkta arayış), candle_flame (sakin odak, öfke/tükenme, gece), lighthouse_beam (belirsizlikte rehber ışık), boulder_hill (ağır yük, Sisifos, yokuş), paper_boat (akışa bırakmak, veda), mountain_flag (zirve, cesaret), flower_bloom (iyileşme, filizlenme, sabır), sun_leaves (sabah ışığı, tazelik).',
+  '  • KATI KURAL: bowl_whole, bowl_broken, bowl_gold objelerini YALNIZCA konu gerçekten Kintsugi / seramik kâse / kırılıp altınla onarılma üzerindeyse seç; psikoloji, aşırı düşünme, ilişki veya başka konularda ASLA kâse seçme!',
+  '- "companion": Sahnede gerçekten iki insan (ilişki, sohbet, mesafe, aile, veda, sınır) varsa true; içsel/bireysel sahnelerde false.',
+  '- "mood": Sahnenin ışık ve duygu tonuna göre quiet, tense, melancholic veya luminous.',
+].join('\n');
 
 export const NARRATIVE_COHERENCE_RULES = [
   'KONU BÜTÜNLÜĞÜ, MANTIK ZİNCİRİ VE DOĞAL TÜRKÇE KURALI (EN YÜKSEK ÖNCELİK):',
