@@ -1,4 +1,5 @@
 import type {ThemeCategory} from './sketchRenderer';
+import {isNearDuplicateTopic} from './contentOriginality';
 
 /**
  * Story topic picker: the user first picks ONE main topic (Felsefe, Psikoloji, ...),
@@ -648,8 +649,9 @@ export function getCuratedStoryTopics(options: {
   mainTopic: MainTopicId;
   languageMode: 'tr' | 'en' | 'bilingual';
   excludedTopicKeys?: Set<string>;
+  excludedTitles?: string[];
 }): StoryTopic[] {
-  const {mainTopic, languageMode, excludedTopicKeys} = options;
+  const {mainTopic, languageMode, excludedTopicKeys, excludedTitles} = options;
   const isEnglish = languageMode === 'en';
   let stories: StoryTopic[];
 
@@ -669,5 +671,15 @@ export function getCuratedStoryTopics(options: {
     stories = seeds.map((seed, idx) => seedToStory(id, seed, idx, id));
   }
 
-  return stories.filter((s) => !excludedTopicKeys?.has(normalizeStoryKey(s.topic)));
+  return stories.filter((s) => {
+    if (excludedTopicKeys?.has(normalizeStoryKey(s.topic))) return false;
+    if (
+      excludedTitles &&
+      excludedTitles.length > 0 &&
+      isNearDuplicateTopic(s.topic, excludedTitles, 0.5)
+    ) {
+      return false;
+    }
+    return true;
+  });
 }

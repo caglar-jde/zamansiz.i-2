@@ -84,6 +84,7 @@ import {
   applyTurkishLongVowelMarksDeep,
 } from './src/utils/turkishLongVowels.ts';
 import {
+  ANTI_REPETITION_AND_DEPTH_RULES,
   DIRECT_HOOK_OPENING_RULES,
   NARRATIVE_COHERENCE_RULES,
   RETENTION_ESCALATION_RULES,
@@ -91,9 +92,16 @@ import {
   VISUAL_STAGING_PROMPT_RULES,
   buildAllHookOptionsInstructions,
   buildHookStyleInstruction,
+  buildPreviousVideosAvoidanceRule,
   buildSceneRevisionContinuityRule,
   buildSceneRoleRule,
 } from './src/utils/scriptPromptRules.ts';
+import {
+  findSimilarPreviousVideos,
+  isNearDuplicateTopic,
+  pickFreshNarrativeLens,
+  type PreviousVideoMemoryItem,
+} from './src/utils/contentOriginality.ts';
 import {
   ELEVENLABS_MODEL_ID,
   ELEVENLABS_OUTPUT_FORMAT,
@@ -581,20 +589,44 @@ async function startServer() {
       const isJapaneseFilter = mainTopicId === 'japon';
       const languageMode = body.languageMode ?? 'tr';
       const excludeTopics = Array.isArray(body.excludeTopics)
-        ? body.excludeTopics.map((t) => String(t).trim()).filter(Boolean).slice(0, 24)
+        ? body.excludeTopics.map((t) => String(t).trim()).filter(Boolean).slice(0, 80)
         : [];
       const forceRefresh = Boolean(body.forceRefresh);
 
-      const cacheKey = `v5:${languageMode}:${mainTopicId}`;
+      const cacheKey = `v6:${languageMode}:${mainTopicId}`;
       const diskCachePath = path.join(
         TRENDING_CACHE_DIR,
         `${crypto.createHash('sha256').update(cacheKey).digest('hex')}.json`,
       );
 
+      const tryServeFilteredCache = (
+        entry: {expiresAt: number; payload: TrendingTopicsPayload} | undefined,
+      ): boolean => {
+        if (!entry || entry.expiresAt <= Date.now() || !entry.payload?.topics?.length) {
+          return false;
+        }
+        const freshTopics =
+          excludeTopics.length > 0
+            ? entry.payload.topics.filter(
+                (t) => !isNearDuplicateTopic(t.topic, excludeTopics, 0.48),
+              )
+            : entry.payload.topics;
+        // If archived/previously made videos collide with cached items and leave < 4 fresh ones,
+        // bypass the cache automatically so the user gets genuinely brand-new topics.
+        if (freshTopics.length < Math.min(4, entry.payload.topics.length)) {
+          return false;
+        }
+        res.json({
+          ...entry.payload,
+          topics: freshTopics,
+          fromCache: true,
+        });
+        return true;
+      };
+
       if (!forceRefresh) {
         const memCached = trendingCache.get(cacheKey);
-        if (memCached && memCached.expiresAt > Date.now()) {
-          res.json({...memCached.payload, fromCache: true});
+        if (tryServeFilteredCache(memCached)) {
           return;
         }
         try {
@@ -604,8 +636,9 @@ async function startServer() {
             ) as {expiresAt: number; payload: TrendingTopicsPayload};
             if (diskEntry?.expiresAt > Date.now() && diskEntry?.payload?.topics?.length) {
               trendingCache.set(cacheKey, diskEntry);
-              res.json({...diskEntry.payload, fromCache: true});
-              return;
+              if (tryServeFilteredCache(diskEntry)) {
+                return;
+              }
             }
           }
         } catch {
@@ -617,7 +650,11 @@ async function startServer() {
       const isEnglish = languageMode === 'en';
       const excludeClause =
         excludeTopics.length > 0
-          ? `Şu konuları KESİNLİKLE tekrar etme, tamamen yeni ve taze konular bul:\n- ${excludeTopics.join('\n- ')}`
+          ? [
+              'DAHA ÖNCE ÜRETİLMİŞ / HARİÇ TUTULACAK KONULAR (KESİN TEKRAR YASAĞI):',
+              'Aşağıdaki başlıkları, bunların farklı kelimelerle yeniden yazılmış hâllerini, aynı filozof/deney/ana fikri işleyen benzerlerini KESİNLİKLE önerme. Eğer aynı geniş temadan bir konu seçeceksen bile başlığı, sorusu, örneği ve bakış açısı %100 farklı, yepyeni bir açıdan olsun:',
+              ...excludeTopics.slice(0, 45).map((t) => `- ${t}`),
+            ].join('\n')
           : '';
       const isPopular = Boolean(mainTopic.mixed);
       const describeTopics = (list: typeof CONTENT_MAIN_TOPICS) =>
@@ -771,12 +808,24 @@ async function startServer() {
         : [];
 
       const seenTopicKeys = new Set<string>();
+      const acceptedTopicTitles: string[] = [];
       const normalizedTopics: TrendingTopicItem[] = rawTopics
         .map((item, idx): TrendingTopicItem | null => {
           const topic = String(item.topic ?? '').replace(/\s+/g, ' ').trim();
           if (!topic) return null;
           const key = topic.toLocaleLowerCase('tr-TR');
           if (seenTopicKeys.has(key)) return null;
+          // Reject exact or near-duplicate matches against previously made/excluded topics
+          if (
+            excludeTopics.length > 0 &&
+            isNearDuplicateTopic(topic, excludeTopics, 0.5)
+          ) {
+            return null;
+          }
+          // Reject near-duplicate variants among the 6 returned topics themselves
+          if (isNearDuplicateTopic(topic, acceptedTopicTitles, 0.54)) {
+            return null;
+          }
           // Popular picks name their own main topic; anything else belongs to the chosen one
           const rawStoryTopic = String(item.mainTopic ?? '').trim();
           if (isPopular && !isContentMainTopicId(rawStoryTopic)) return null;
@@ -784,6 +833,7 @@ async function startServer() {
             ? (rawStoryTopic as MainTopicId)
             : mainTopicId;
           seenTopicKeys.add(key);
+          acceptedTopicTitles.push(topic);
           return {
             id: `trend-${Date.now()}-${idx}`,
             mainTopic: storyMainTopic,
@@ -962,6 +1012,9 @@ async function startServer() {
         languageMode?: 'tr' | 'en' | 'bilingual';
         forceNewAngle?: boolean;
         previousDraftSummary?: string;
+        previousVideos?: PreviousVideoMemoryItem[];
+        recentLensIds?: string[];
+        preferredLensId?: string;
       };
 
       const topic = String(body.topic ?? '').trim();
@@ -973,6 +1026,32 @@ async function startServer() {
       const previousDraftSummary = String(body.previousDraftSummary ?? '')
         .trim()
         .slice(0, 1200);
+
+      const previousVideos: PreviousVideoMemoryItem[] = Array.isArray(
+        body.previousVideos,
+      )
+        ? body.previousVideos
+            .map((item) => ({
+              title: String(item?.title ?? '').trim().slice(0, 140),
+              topic: String(item?.topic ?? '').trim().slice(0, 140) || undefined,
+              category: String(item?.category ?? '').trim().slice(0, 40) || undefined,
+              openingLine:
+                String(item?.openingLine ?? '').trim().slice(0, 220) || undefined,
+              keyLines: Array.isArray(item?.keyLines)
+                ? item.keyLines
+                    .map((l) => String(l ?? '').trim().slice(0, 160))
+                    .filter(Boolean)
+                    .slice(0, 5)
+                : undefined,
+              lensId: String(item?.lensId ?? '').trim().slice(0, 40) || undefined,
+            }))
+            .filter((item) => item.title || item.topic)
+            .slice(0, 40)
+        : [];
+
+      const recentLensIds = Array.isArray(body.recentLensIds)
+        ? body.recentLensIds.map((id) => String(id ?? '').trim()).filter(Boolean)
+        : previousVideos.map((v) => v.lensId || '').filter(Boolean);
 
       if (!topic && !customScript && !fileBase64) {
         res.status(400).json({
@@ -986,6 +1065,19 @@ async function startServer() {
       const hookStyle = body.hookStyle ?? 'question';
       const visualDensity = body.visualDensity ?? 'dynamic';
       const languageMode = body.languageMode ?? 'tr';
+
+      const similarPreviousVideos = topic
+        ? findSimilarPreviousVideos(topic, previousVideos, {
+            threshold: 0.28,
+            maxMatches: 6,
+          })
+        : [];
+      const narrativeLens = pickFreshNarrativeLens(
+        recentLensIds,
+        typeof body.preferredLensId === 'string'
+          ? body.preferredLensId
+          : undefined,
+      );
 
       const hookInstruction = buildHookStyleInstruction(hookStyle);
 
@@ -1012,11 +1104,20 @@ async function startServer() {
       const freshAngleInstruction = forceNewAngle
         ? [
             'YENİ BAKIŞ AÇISI ZORUNLULUĞU (ÇOK ÖNEMLİ):',
-            'Kullanıcı bu konu başlığını beğendi ama önceki senaryo metnini beğenmedi. Aynı konuyu BAMBAŞKA bir açıdan, bambaşka bir somut imge ve metaforla, daha keskin, daha özgün ve daha derin bir duygusal kırılmayla sıfırdan yaz.',
+            'Kullanıcı bu konu için önceki yaklaşımdan tamamen farklı bir senaryo istiyor. Hem "videoTitle" ve "subtitle" başlığını hem de 5 sahnenin tamamını BAMBAŞKA bir açıdan, bambaşka bir somut imge, gerçek yaşam anı ve duygusal kırılmayla sıfırdan yaz.',
             previousDraftSummary
-              ? `AŞAĞIDAKİ ÖNCEKİ TASLAKTAKİ CÜMLELERİ, İMGELERİ VE ANLATIM YOLUNU ASLA TEKRARLAMA:\n${previousDraftSummary}`
+              ? `AŞAĞIDAKİ ÖNCEKİ TASLAKTAKİ BAŞLIKLARI, CÜMLELERİ, İMGELERİ VE ANLATIM YOLUNU ASLA TEKRARLAMA:\n${previousDraftSummary}`
               : 'Klişe ilk akla gelen anlatımdan uzak dur; şaşırtıcı ama sade bir içsel yüzleşme kur.',
           ].join('\n')
+        : '';
+
+      const priorHistoryAvoidanceInstruction = !customScript && !fileBase64
+        ? buildPreviousVideosAvoidanceRule({
+            similarVideos: similarPreviousVideos,
+            recentVideos: previousVideos,
+            narrativeLens,
+            isEnglish: languageMode === 'en',
+          })
         : '';
 
       const promptText = [
@@ -1024,6 +1125,8 @@ async function startServer() {
         sourceInstruction,
         topic && (customScript || fileBase64) ? `Başlık / Bağlam Notu: "${topic}"` : '',
         freshAngleInstruction,
+        ANTI_REPETITION_AND_DEPTH_RULES,
+        priorHistoryAvoidanceInstruction,
         `Kategori: ${category}`,
         `Anlatım Tonu: ${tone}`,
         NARRATIVE_COHERENCE_RULES,
@@ -1195,7 +1298,16 @@ async function startServer() {
         SCRIPT_CACHE_DIR,
         `${scriptCacheKey}.json`,
       );
-      if (!forceNewAngle) {
+      const shouldBypassCache =
+        forceNewAngle || similarPreviousVideos.length > 0;
+      const previousTitlePool = previousVideos.flatMap((v) =>
+        [v.title, v.topic].filter((s): s is string => Boolean(s)),
+      );
+      const previousOpeningPool = previousVideos
+        .map((v) => v.openingLine)
+        .filter((s): s is string => Boolean(s));
+
+      if (!shouldBypassCache) {
         let cachedScript = scriptCache.get(scriptCacheKey);
         if (!cachedScript) {
           try {
@@ -1210,8 +1322,22 @@ async function startServer() {
           }
         }
         if (cachedScript) {
-          res.json(cachedScript);
-          return;
+          const cachedTitle = String(cachedScript.videoTitle ?? '');
+          const cachedScenes = Array.isArray(cachedScript.scenes)
+            ? (cachedScript.scenes as Array<Record<string, unknown>>)
+            : [];
+          const cachedOpening = String(
+            cachedScenes[0]?.voiceover ?? cachedScenes[0]?.caption ?? '',
+          );
+          const collidesWithPrevious =
+            (cachedTitle &&
+              isNearDuplicateTopic(cachedTitle, previousTitlePool, 0.5)) ||
+            (cachedOpening &&
+              isNearDuplicateTopic(cachedOpening, previousOpeningPool, 0.55));
+          if (!collidesWithPrevious) {
+            res.json(cachedScript);
+            return;
+          }
         }
       }
 
@@ -1266,11 +1392,16 @@ async function startServer() {
             .slice(0, 5);
         }
       }
-      scriptCache.set(scriptCacheKey, parsed);
-      try {
-        fs.writeFileSync(diskScriptPath, JSON.stringify(parsed), 'utf8');
-      } catch {
-        // ignore disk write errors
+      parsed.narrativeLensId = narrativeLens.id;
+      parsed.narrativeLensLabel = narrativeLens.labelTr;
+      parsed.divergedFromPreviousCount = similarPreviousVideos.length;
+      if (!shouldBypassCache) {
+        scriptCache.set(scriptCacheKey, parsed);
+        try {
+          fs.writeFileSync(diskScriptPath, JSON.stringify(parsed), 'utf8');
+        } catch {
+          // ignore disk write errors
+        }
       }
       res.json(applyTurkishLongVowelMarksDeep(parsed));
     } catch (error) {
@@ -1496,12 +1627,19 @@ async function startServer() {
         scenes?: Array<{id: number; caption?: string; voiceover?: string}>;
         tone?: string;
         languageMode?: 'tr' | 'en' | 'bilingual';
+        previousOpenings?: string[];
       };
 
       const topic = String(body.topic ?? '').trim();
       const scenes = Array.isArray(body.scenes) ? body.scenes : [];
       const tone = String(body.tone ?? 'Melankolik ve Düşündürücü').trim();
       const languageMode = body.languageMode ?? 'tr';
+      const previousOpenings = Array.isArray(body.previousOpenings)
+        ? body.previousOpenings
+            .map((line) => String(line ?? '').trim().slice(0, 160))
+            .filter(Boolean)
+            .slice(0, 15)
+        : [];
 
       if (!topic && scenes.length === 0) {
         res.status(400).json({error: 'Kanca üretmek için konu veya senaryo metni gerekli.'});
@@ -1526,12 +1664,21 @@ async function startServer() {
         scenes[1]?.voiceover || scenes[1]?.caption || '',
       ).trim();
 
+      const previousOpeningsClause =
+        previousOpenings.length > 0
+          ? [
+              'DAHA ÖNCE KULLANILAN AÇILIŞ CÜMLELERİ (ASLA BENZERİNİ YAZMA):',
+              ...previousOpenings.map((l) => `- "${l}"`),
+            ].join('\n')
+          : '';
+
       const promptText = [
         'Sen "Zamansız\'ı (@zamansiz.i)" kanalı tarzında yüksek izlenmeli dikey (Reels/Shorts) felsefe ve psikoloji videoları için 0.0 saniye soğuk açılış kancası (Direct Hook) uzmanısın.',
         `Video Konusu: "${topic || 'Kişisel Farkındalık'}"`,
         `Anlatım Tonu: ${tone}`,
         'Mevcut Senaryo Sahneleri:',
         scriptDigest,
+        previousOpeningsClause,
         languageInstruction,
         NARRATIVE_COHERENCE_RULES,
         DIRECT_HOOK_OPENING_RULES,
@@ -1541,7 +1688,9 @@ async function startServer() {
         '- Her hookOption doğrudan Sahne 2 metnine yüksek gerilim ve kusursuz mantıkla akmalı; Sahne 1 + Sahne 2 birlikte sesli okunduğunda tek bir doğal akış gibi duyulmalı. Konuyla ilgisiz genel klişeler veya "aslında / bize hep / hiç düşündün mü / hayatta bazen" gibi yavaş dolgu girişleri KESİNLİKLE YASAK.',
         TURKISH_LONG_VOWEL_PROMPT_RULE,
         '- ÇOK ÖNEMLİ: "caption" ve "voiceover" BİREBİR AYNI METİN OLMAK ZORUNDADIR. Uzunluk 10–14 kelime (1–2 kısa, keskin cümle) olsun; ilk 3–6 kelime akışı anında durdursun, gereksiz tek kelime bile içermesin.',
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       const schemaConfig = {
         responseMimeType: 'application/json',

@@ -1,10 +1,93 @@
+import type {
+  NarrativeLens,
+  PreviousVideoMemoryItem,
+} from './contentOriginality';
+
 export type ScriptHookStyle = 'question' | 'philosopher_quote' | 'confrontation';
 
 /**
  * Cache version for `/api/generate-script`.
  * Bump whenever the prompt strategy changes so stale cached scripts are bypassed.
  */
-export const SCRIPT_PROMPT_VERSION = 14;
+export const SCRIPT_PROMPT_VERSION = 16;
+
+export const ANTI_REPETITION_AND_DEPTH_RULES = [
+  'TEKRARSIZ SENARYO, ÖZGÜN BAŞLIK VE DERİNLİK KURALLARI (ÇOK ÖNEMLİ):',
+  '- HER VİDEO TEK SEFERLİK ÖZGÜN BİR ESER GİBİ YAZILIR: Aynı konuya yakın başka videolar olsa bile ne başlığı ne açılış cümlesi ne örneği ne de final vuruşu daha önceki videolara benzeyemez.',
+  '- BAYAT VE TEKRARLAYAN METAFOR YASAĞI: Konu özellikle o kavramı istemedikçe şu aşırı kullanılmış yapay zekâ kalıplarını ASLA kullanma: "maske takmak", "gölge benlik", "sessiz çığlık", "fırtınada liman", "kırık ayna", "kalabalıkta yalnızlık", "herkesin alkışı", "yorgun ruh", "içindeki boşluk", "sahte gülümseme". Bunun yerine gerçek hayattan, gözle görülür, beklenmedik ve taze gözlemler kur.',
+  '- ÖZGÜN VE AYIRT EDİCİ BAŞLIK ("videoTitle"): Jenerik ve birbirine benzeyen başlıklar ("Sessizliğin Gücü", "Yalancı Huzurun Bedeli", "Kendini Bulmak", "Zamanı Harcamak" gibi) YASAK. Başlık, bu senaryonun seçtiği ÖZGÜN BAKIŞ AÇISINI ve somut gerilimini yansıtan, önceki videolardan ilk bakışta ayrılan, 3–6 kelimelik keskin bir isim olsun.',
+  '- SOYUT VAAZ DEĞİL, SOMUT SAHNE VE PSİKOLOJİK KESKİNLİK: Her sahne izleyicinin zihninde gerçek bir sahne, net bir davranış veya keskin bir iç görü canlandırsın. Birbirinin eş anlamlısı cümleleri 5 sahneye yayarak aynı fikri döndürme; her sahne hikâyeyi yeni bir bilgiye, yeni bir katmana taşısın.',
+].join('\n');
+
+export function buildPreviousVideosAvoidanceRule(options: {
+  similarVideos?: PreviousVideoMemoryItem[];
+  recentVideos?: PreviousVideoMemoryItem[];
+  narrativeLens?: NarrativeLens;
+  isEnglish?: boolean;
+}): string {
+  const {similarVideos = [], recentVideos = [], narrativeLens, isEnglish} =
+    options;
+  const blocks: string[] = [];
+
+  if (narrativeLens) {
+    blocks.push(narrativeLens.directiveTr);
+  }
+
+  if (similarVideos.length > 0) {
+    const similarLines = similarVideos.slice(0, 6).map((v, idx) => {
+      const parts: string[] = [];
+      if (v.title) parts.push(`Başlık: "${v.title}"`);
+      if (v.topic && v.topic.toLowerCase() !== v.title.toLowerCase()) {
+        parts.push(`Konu: "${v.topic}"`);
+      }
+      if (v.openingLine) {
+        parts.push(`Açılış: "${v.openingLine.slice(0, 140)}"`);
+      }
+      if (v.keyLines && v.keyLines.length > 0) {
+        parts.push(
+          `Kullanılan satırlar: ${v.keyLines
+            .slice(0, 3)
+            .map((l) => `"${l.slice(0, 90)}"`)
+            .join(' / ')}`,
+        );
+      }
+      return `  ${idx + 1}. ${parts.join(' | ')}`;
+    });
+
+    blocks.push(
+      [
+        'BENZER KONUDA DAHA ÖNCE ÜRETİLMİŞ VİDEOLAR VAR — TAM FARKLILAŞMA ZORUNLULUĞU (KRİTİK):',
+        'Aşağıdaki videolar kullanıcı tarafından daha önce üretildi. Yeni üreteceğin senaryonun hem "videoTitle" ve "subtitle" başlıkları HEM DE 5 sahnenin tamamı (açılış kancası, temel argüman, somut yaşam örneği, metafor, duygusal dönüm noktası ve final cümlesi) bu videolardan TAMAMEN FARKLI olmak zorundadır:',
+        ...similarLines,
+        '- YASAK: Yukarıdaki başlıkların aynısını, benzer kelimelerle yeniden yazılmış hâlini veya aynı fikrin farklı kelimelerle tekrarını KESİNLİKLE yazma.',
+        '- ZORUNLU: Konunun tamamen dokunulmamış başka bir katmanına, ters bir açıya veya bambaşka bir somut insan hikâyesine/örneğine odaklan; izleyici iki videoyu arka arkaya izlese "ikisi bambaşka, ikisi de çok özgün" desin.',
+      ].join('\n'),
+    );
+  }
+
+  const similarTitles = new Set(
+    similarVideos.map((v) => v.title.toLowerCase()),
+  );
+  const otherRecent = recentVideos
+    .filter((v) => v.title && !similarTitles.has(v.title.toLowerCase()))
+    .slice(0, 18);
+
+  if (otherRecent.length > 0) {
+    blocks.push(
+      [
+        isEnglish
+          ? 'PREVIOUSLY CREATED VIDEOS IN THIS CHANNEL (DO NOT REPEAT THESE TITLES, HOOKS, OR ANGLES):'
+          : 'KANALDA DAHA ÖNCE ÜRETİLEN DİĞER VİDEOLAR (BU BAŞLIKLARI, KANCALARI VE ANLATIM KALIPLARINI TEKRARLAMA):',
+        ...otherRecent.map(
+          (v) =>
+            `- "${v.title}"${v.openingLine ? ` (Açılış: "${v.openingLine.slice(0, 90)}")` : ''}`,
+        ),
+      ].join('\n'),
+    );
+  }
+
+  return blocks.filter(Boolean).join('\n\n');
+}
 
 export const VISUAL_STAGING_PROMPT_RULES = [
   'SAHNE BAZLI OTOMATİK GÖRSEL, ÇÖP ADAM ANİMASYONU VE RENK ATMOSFERİ YÖNETİMİ (ÇOK ÖNEMLİ):',

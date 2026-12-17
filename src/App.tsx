@@ -136,6 +136,11 @@ import {
   type ArchivedVideoSnapshot,
 } from './utils/videoArchiveDb';
 import {
+  findSimilarPreviousVideos,
+  isNearDuplicateTopic,
+  type PreviousVideoMemoryItem,
+} from './utils/contentOriginality';
+import {
   computeOutroSwellVolume,
   DEFAULT_INTRO_DURATION_SEC,
   DEFAULT_OUTRO_DURATION_SEC,
@@ -266,6 +271,7 @@ import {
 } from './components/SectionAccordion';
 
 const ARCHIVED_TOPICS_STORAGE_KEY = 'zamansizi_archived_topics_v1';
+const SCRIPT_HISTORY_STORAGE_KEY = 'zamansizi_script_history_v1';
 
 type WorkspaceTabId =
   | 'wizard'
@@ -1502,6 +1508,36 @@ export default function App() {
     }
   }, [archivedTopics]);
 
+  // Generated Script History (persists titles, opening hooks, key lines, and lens IDs
+  // so future topic suggestions and scripts never repeat earlier content)
+  const [scriptHistory, setScriptHistory] = useState<PreviousVideoMemoryItem[]>(
+    () => {
+      if (typeof window === 'undefined') return [];
+      try {
+        const raw = window.localStorage.getItem(SCRIPT_HISTORY_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed)
+          ? (parsed as PreviousVideoMemoryItem[])
+              .filter((item) => item && (item.title || item.topic))
+              .slice(0, 60)
+          : [];
+      } catch {
+        return [];
+      }
+    },
+  );
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        SCRIPT_HISTORY_STORAGE_KEY,
+        JSON.stringify(scriptHistory.slice(0, 60)),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [scriptHistory]);
+
   // Preview & UI State (Default: Direct Hook -> 5 Scenes -> Outro with music swell)
   const [includeIntro, setIncludeIntro] = useState<boolean>(false);
   const [includeOutro, setIncludeOutro] = useState<boolean>(true);
@@ -2169,10 +2205,94 @@ export default function App() {
     archivedTopicsRef.current = archivedTopics;
   }, [archivedTopics]);
 
-  const archivedTopicKeys = useMemo(
-    () => new Set(archivedTopics.map((item) => normalizeTopicKey(item.topic))),
-    [archivedTopics],
-  );
+  const scriptHistoryRef = useRef<PreviousVideoMemoryItem[]>([]);
+  useEffect(() => {
+    scriptHistoryRef.current = scriptHistory;
+  }, [scriptHistory]);
+
+  // Unified memory of all previously produced / archived videos (titles, topics, hooks, key lines)
+  const previousVideoMemory = useMemo<PreviousVideoMemoryItem[]>(() => {
+    const merged: PreviousVideoMemoryItem[] = [];
+    const seenKeys = new Set<string>();
+    const addUnique = (entry: PreviousVideoMemoryItem) => {
+      const cleanTitle = (entry.title || entry.topic || '').trim();
+      if (!cleanTitle) return;
+      const key = normalizeTopicKey(cleanTitle);
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      merged.push({
+        ...entry,
+        title: cleanTitle,
+      });
+    };
+
+    for (const item of scriptHistory) {
+      addUnique(item);
+    }
+    for (const item of archivedTopics) {
+      addUnique({
+        title: (item.videoTitle || item.topic || '').trim(),
+        topic: item.topic,
+        category: item.category,
+        createdAt: item.exportedAt,
+      });
+    }
+    return merged.slice(0, 60);
+  }, [scriptHistory, archivedTopics]);
+
+  const previousVideoMemoryRef = useRef<PreviousVideoMemoryItem[]>([]);
+  useEffect(() => {
+    previousVideoMemoryRef.current = previousVideoMemory;
+  }, [previousVideoMemory]);
+
+  const archivedTopicKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const item of archivedTopics) {
+      if (item.topic) keys.add(normalizeTopicKey(item.topic));
+      if (item.videoTitle) keys.add(normalizeTopicKey(item.videoTitle));
+    }
+    for (const item of scriptHistory) {
+      if (item.title) keys.add(normalizeTopicKey(item.title));
+      if (item.topic) keys.add(normalizeTopicKey(item.topic));
+    }
+    return keys;
+  }, [archivedTopics, scriptHistory]);
+
+  const allExcludedTopicStrings = useMemo(() => {
+    const list: string[] = [];
+    const seen = new Set<string>();
+    const push = (val?: string) => {
+      const clean = String(val ?? '').trim();
+      if (!clean) return;
+      const key = normalizeTopicKey(clean);
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+    for (const item of archivedTopics) {
+      push(item.topic);
+      push(item.videoTitle);
+    }
+    for (const item of scriptHistory) {
+      push(item.title);
+      push(item.topic);
+    }
+    return list;
+  }, [archivedTopics, scriptHistory]);
+
+  const allExcludedTopicStringsRef = useRef<string[]>([]);
+  useEffect(() => {
+    allExcludedTopicStringsRef.current = allExcludedTopicStrings;
+  }, [allExcludedTopicStrings]);
+
+  const similarPreviousMatches = useMemo(() => {
+    const clean = topicInput.trim();
+    if (clean.length < 4) return [];
+    return findSimilarPreviousVideos(clean, previousVideoMemory, {
+      threshold: 0.34,
+      maxMatches: 4,
+    });
+  }, [topicInput, previousVideoMemory]);
 
   const visibleTrendingTopics = useMemo(
     () =>
@@ -2181,10 +2301,19 @@ export default function App() {
           // Never show stories from another main topic (e.g. a late response)
           if (item.requestTopic && item.requestTopic !== selectedMainTopic) return false;
           const norm = normalizeTopicKey(item.topic);
-          return !archivedTopicKeys.has(norm);
+          if (archivedTopicKeys.has(norm)) return false;
+          if (isNearDuplicateTopic(item.topic, allExcludedTopicStrings, 0.5)) {
+            return false;
+          }
+          return true;
         })
         .slice(0, 6),
-    [trendingTopics, archivedTopicKeys, selectedMainTopic],
+    [
+      trendingTopics,
+      archivedTopicKeys,
+      allExcludedTopicStrings,
+      selectedMainTopic,
+    ],
   );
 
   // Ready-made stories for the chosen main topic: shown while live ones load or if they fail
@@ -2194,8 +2323,9 @@ export default function App() {
         mainTopic: selectedMainTopic,
         languageMode,
         excludedTopicKeys: archivedTopicKeys,
+        excludedTitles: allExcludedTopicStrings,
       }),
-    [selectedMainTopic, languageMode, archivedTopicKeys],
+    [selectedMainTopic, languageMode, archivedTopicKeys, allExcludedTopicStrings],
   );
 
   const selectMainTopic = useCallback((next: MainTopicId) => {
@@ -2221,15 +2351,14 @@ export default function App() {
       const requestId = ++trendingRequestIdRef.current;
       const targetLang = options?.languageOverride ?? languageMode;
       const forceRefresh = Boolean(options?.forceRefresh);
-      const archivedNames = archivedTopicsRef.current.map((item) => item.topic);
       const excludeTopics = Array.from(
         new Set([
           ...(forceRefresh
             ? trendingTopicsRef.current.map((item) => item.topic)
             : []),
-          ...archivedNames,
+          ...allExcludedTopicStringsRef.current,
         ]),
-      );
+      ).slice(0, 80);
 
       setIsLoadingTrends(true);
       setTrendsError(null);
@@ -2257,12 +2386,17 @@ export default function App() {
         }
         // A newer request (e.g. another main topic was picked) wins
         if (requestId !== trendingRequestIdRef.current) return;
-        const archivedSet = new Set(
-          archivedTopicsRef.current.map((a) => normalizeTopicKey(a.topic)),
+        const excludedNow = allExcludedTopicStringsRef.current;
+        const excludedNormSet = new Set(
+          excludedNow.map((t) => normalizeTopicKey(t)),
         );
         const incoming = Array.isArray(data.topics)
           ? (data.topics as TrendingTopicSuggestion[])
-              .filter((item) => !archivedSet.has(normalizeTopicKey(item.topic)))
+              .filter((item) => {
+                const norm = normalizeTopicKey(item.topic);
+                if (excludedNormSet.has(norm)) return false;
+                return !isNearDuplicateTopic(item.topic, excludedNow, 0.5);
+              })
               .map((item) => ({
                 ...item,
                 requestTopic: targetMainTopic,
@@ -3293,15 +3427,29 @@ export default function App() {
 
     setIsGeneratingScriptOnly(true);
     try {
+      const previousMemory = previousVideoMemoryRef.current;
+      const similarToCurrent = cleanTopic
+        ? findSimilarPreviousVideos(cleanTopic, previousMemory, {
+            threshold: 0.3,
+            maxMatches: 5,
+          })
+        : [];
+      const effectiveForceNewAngle = forceNewAngle || similarToCurrent.length > 0;
       const previousDraftSummary = forceNewAngle
-        ? scenes
-            .map(
+        ? [
+            videoTitle ? `Başlık: "${videoTitle}"` : '',
+            ...scenes.map(
               (sc, idx) =>
                 `Sahne ${idx + 1}: ${(sc.voiceover || sc.caption || '').trim()}`,
-            )
-            .filter((line) => !line.endsWith(':'))
+            ),
+          ]
+            .filter((line) => line && !line.endsWith(':'))
             .join('\n')
         : '';
+      const recentLensIds = scriptHistoryRef.current
+        .map((item) => item.lensId || '')
+        .filter(Boolean)
+        .slice(0, 6);
 
       const payload: Record<string, unknown> = {
         topic: cleanTopic,
@@ -3310,8 +3458,13 @@ export default function App() {
         hookStyle,
         visualDensity,
         languageMode,
-        ...(forceNewAngle
-          ? {forceNewAngle: true, previousDraftSummary}
+        previousVideos: previousMemory.slice(0, 35),
+        recentLensIds,
+        ...(effectiveForceNewAngle
+          ? {
+              forceNewAngle: true,
+              ...(previousDraftSummary ? {previousDraftSummary} : {}),
+            }
           : {}),
       };
 
@@ -3568,6 +3721,32 @@ export default function App() {
       setVoicedSceneTexts({});
       setActiveSceneIndex(0);
       setActiveStep2SceneIndex(0);
+
+      // Persist this newly generated script into local originality memory so
+      // future topic suggestions & scripts never repeat its title, hook, or lines
+      const generatedLensId =
+        typeof scriptData.narrativeLensId === 'string'
+          ? scriptData.narrativeLensId
+          : undefined;
+      setScriptHistory((prev) => {
+        const entry: PreviousVideoMemoryItem = {
+          title: nextTitle,
+          topic: cleanTopic || nextTitle,
+          category: autoCategory,
+          openingLine: builtScenes[0]?.voiceover || builtScenes[0]?.caption || '',
+          keyLines: builtScenes
+            .map((sc) => (sc.voiceover || sc.caption || '').trim())
+            .filter(Boolean)
+            .slice(0, 5),
+          lensId: generatedLensId,
+          createdAt: new Date().toISOString(),
+        };
+        const nextNorm = normalizeTopicKey(entry.title);
+        const deduped = prev.filter(
+          (item) => normalizeTopicKey(item.title) !== nextNorm,
+        );
+        return [entry, ...deduped].slice(0, 60);
+      });
       setScriptPreparedFlag(true);
       if (advanceToStep2) {
         setWizardStep(3);
@@ -3762,6 +3941,10 @@ export default function App() {
             })),
             tone: `${selectedPreset.label} (${selectedPreset.toneTag})`,
             languageMode,
+            previousOpenings: previousVideoMemoryRef.current
+              .map((item) => item.openingLine)
+              .filter((line): line is string => Boolean(line))
+              .slice(0, 15),
           }),
         });
         const data = await parseApiJsonResponse<{
@@ -8479,6 +8662,18 @@ export default function App() {
                           placeholder="Örn: Zamanı Yetiştirememek, Plato'nun Mağarası, Oubaitori..."
                           className="mt-2 w-full rounded-xl border border-stone-300 bg-[#FAF7F0] px-4 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-amber-700 focus:outline-none"
                         />
+                        {similarPreviousMatches.length > 0 && (
+                          <div className="mt-2 rounded-lg border border-amber-700/25 bg-amber-50/70 px-3 py-2 text-[11px] leading-relaxed text-stone-700">
+                            <span className="font-semibold text-amber-900">
+                              Tekrar Koruması Aktif:
+                            </span>{' '}
+                            Daha önce benzer bir içerik üretildi (
+                            <span className="font-medium text-stone-900">
+                              “{similarPreviousMatches[0].title}”
+                            </span>
+                            ). Senaryo oluşturulduğunda başlık, açılış kancası ve tüm sahneler tamamen farklı bir açıdan sıfırdan yazılacak.
+                          </div>
+                        )}
 
                         {/* Story picker: pick ONE main topic, then only its story topics are shown */}
                         <div
