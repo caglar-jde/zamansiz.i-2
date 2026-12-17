@@ -251,6 +251,19 @@ import {
   type YouTubeShortsUploadMetadataInput,
   type YouTubeShortsUploadResult,
 } from './services/youtubeShortsUpload';
+import {
+  clearYouTubeAccessToken,
+  getCurrentYouTubeUser,
+  getYouTubeAccessToken,
+  initYouTubeAuth,
+  logoutYouTube,
+  subscribeYouTubeAuthChange,
+  youtubeSignIn,
+} from './services/youtubeAuth';
+import {
+  SectionAccordion,
+  scrollToAccordionSection,
+} from './components/SectionAccordion';
 
 const ARCHIVED_TOPICS_STORAGE_KEY = 'zamansizi_archived_topics_v1';
 
@@ -1538,6 +1551,60 @@ export default function App() {
   const [youtubeNeedsReconsent, setYoutubeNeedsReconsent] = useState(false);
   const [youtubeUploadResult, setYoutubeUploadResult] =
     useState<YouTubeShortsUploadResult | null>(null);
+  const [youtubeAuthUser, setYoutubeAuthUser] =
+    useState<FirebaseAuthUser | null>(() => getCurrentYouTubeUser());
+  const [youtubeConnected, setYoutubeConnected] = useState<boolean>(() =>
+    Boolean(getYouTubeAccessToken()),
+  );
+  const [isYouTubeSigningIn, setIsYouTubeSigningIn] = useState(false);
+  const [isYouTubeSigningOut, setIsYouTubeSigningOut] = useState(false);
+
+  // Per-page interactive accordion states (auto-collapse current section & advance to next on selection)
+  const [step1Section, setStep1Section] = useState<'topic' | 'script' | null>(
+    'topic',
+  );
+  const [step3Section, setStep3Section] = useState<'voice' | 'music' | null>(
+    'voice',
+  );
+  const [step4Section, setStep4Section] = useState<
+    'hook' | 'scenes' | 'mixer' | null
+  >('hook');
+  const [step5Section, setStep5Section] = useState<
+    'export' | 'intro-outro' | 'timeline' | null
+  >('export');
+  const [carouselSection, setCarouselSection] = useState<
+    'angle' | 'slides' | 'copy' | 'drive' | null
+  >('slides');
+
+  const advanceStep1Section = useCallback((next: 'topic' | 'script') => {
+    setStep1Section(next);
+    scrollToAccordionSection(`step1-${next}`);
+  }, []);
+  const advanceStep3Section = useCallback((next: 'voice' | 'music') => {
+    setStep3Section(next);
+    scrollToAccordionSection(`step3-${next}`);
+  }, []);
+  const advanceStep4Section = useCallback(
+    (next: 'hook' | 'scenes' | 'mixer') => {
+      setStep4Section(next);
+      scrollToAccordionSection(`step4-${next}`);
+    },
+    [],
+  );
+  const advanceStep5Section = useCallback(
+    (next: 'export' | 'intro-outro' | 'timeline') => {
+      setStep5Section(next);
+      scrollToAccordionSection(`step5-${next}`);
+    },
+    [],
+  );
+  const advanceCarouselSection = useCallback(
+    (next: 'angle' | 'slides' | 'copy' | 'drive') => {
+      setCarouselSection(next);
+      scrollToAccordionSection(`carousel-${next}`);
+    },
+    [],
+  );
 
   // Linked 4:5 Carousel Post State (Cover + 5 Concise Insight Slides + Reflection Question Ending)
   const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
@@ -3218,7 +3285,8 @@ export default function App() {
       setCustomReflectionQuestion('');
       setScriptPreparedFlag(false);
       if (advanceToStep2) {
-        setWizardStep(2);
+        setWizardStep(3);
+        setStep3Section('voice');
       }
       return DEFAULT_KINTSUGI_SCENES;
     }
@@ -3502,7 +3570,10 @@ export default function App() {
       setActiveStep2SceneIndex(0);
       setScriptPreparedFlag(true);
       if (advanceToStep2) {
-        setWizardStep(2);
+        setWizardStep(3);
+        setStep3Section('voice');
+      } else if (activeTab === 'wizard' && wizardStep === 1) {
+        advanceStep1Section('script');
       }
       return builtScenes;
     } catch (error) {
@@ -3759,7 +3830,7 @@ export default function App() {
 
   useEffect(() => {
     if (
-      wizardStep === 2 &&
+      activeTab === 'scenes' &&
       topicHooks === null &&
       !isGeneratingHooks &&
       !isGeneratingScriptOnly &&
@@ -3768,7 +3839,7 @@ export default function App() {
       void handleRegenerateTopicHooks();
     }
   }, [
-    wizardStep,
+    activeTab,
     topicHooks,
     isGeneratingHooks,
     isGeneratingScriptOnly,
@@ -4743,6 +4814,7 @@ export default function App() {
     if (genreId === 'none') {
       setMusicEnabled(false);
       setMusicPreviewPlaying(false);
+      setStep3Section(null);
       return;
     }
     setMusicEnabled(true);
@@ -4754,6 +4826,7 @@ export default function App() {
         genreId !== 'rain_piano' &&
         genreId !== 'fireplace_strings',
     );
+    setStep3Section(null);
   };
 
   const applyTopicSignatureEntry = useCallback(
@@ -4906,6 +4979,7 @@ export default function App() {
     if (previewPlayingMode === 'combo') {
       stopTonePreview();
     }
+    setStep3Section(null);
   };
 
   const handleCustomMusicFileSelect = (file: File) => {
@@ -4919,6 +4993,7 @@ export default function App() {
     if (previewPlayingMode === 'combo') {
       stopTonePreview();
     }
+    setStep3Section(null);
   };
 
   useEffect(() => {
@@ -5782,6 +5857,71 @@ export default function App() {
       unsubscribeShared();
     };
   }, [syncArchiveFromCloud, syncArchiveFromDrive]);
+
+  useEffect(() => {
+    const unsubscribeYtAuth = initYouTubeAuth(({user: nextUser, accessToken}) => {
+      setYoutubeAuthUser(nextUser);
+      setYoutubeConnected(Boolean(nextUser && accessToken));
+    });
+    const unsubscribeYtShared = subscribeYouTubeAuthChange(
+      ({user: nextUser, accessToken}) => {
+        setYoutubeAuthUser(nextUser);
+        setYoutubeConnected(Boolean(nextUser && accessToken));
+      },
+    );
+    return () => {
+      unsubscribeYtAuth();
+      unsubscribeYtShared();
+    };
+  }, []);
+
+  const handleYouTubeSignIn = async (options?: {
+    selectAccount?: boolean;
+    forceConsent?: boolean;
+  }): Promise<string | null> => {
+    setIsYouTubeSigningIn(true);
+    setYoutubeUploadError(null);
+    setYoutubeNeedsReconsent(false);
+    try {
+      const result = await youtubeSignIn(options);
+      setYoutubeAuthUser(result.user);
+      setYoutubeConnected(true);
+      return result.accessToken;
+    } catch (err) {
+      setYoutubeUploadError(
+        err instanceof Error
+          ? err.message
+          : 'YouTube hesabıyla giriş tamamlanamadı.',
+      );
+      return null;
+    } finally {
+      setIsYouTubeSigningIn(false);
+    }
+  };
+
+  const handleYouTubeSignOut = async (): Promise<void> => {
+    setIsYouTubeSigningOut(true);
+    setYoutubeUploadError(null);
+    setYoutubeNeedsReconsent(false);
+    try {
+      await logoutYouTube();
+      setYoutubeAuthUser(null);
+      setYoutubeConnected(false);
+      setYoutubeUploadResult(null);
+      if (youtubeUploadPhase === 'done') {
+        setYoutubeUploadPhase('idle');
+        setYoutubeUploadProgress(0);
+      }
+    } catch (err) {
+      setYoutubeUploadError(
+        err instanceof Error
+          ? err.message
+          : 'YouTube hesabından çıkış yapılamadı.',
+      );
+    } finally {
+      setIsYouTubeSigningOut(false);
+    }
+  };
 
   const handleDriveArchiveSignIn = async (
     forceConsent = false,
@@ -6885,8 +7025,10 @@ export default function App() {
     setCategory(saved.category);
     setVisualDensity(normalizedDensity);
     setLanguageMode(saved.languageMode);
-    setWizardStep(saved.wizardStep === 4 ? 3 : saved.wizardStep);
-    if (saved.wizardStep === 4) {
+    setWizardStep(
+      saved.wizardStep === 4 || saved.wizardStep === 2 ? 3 : saved.wizardStep,
+    );
+    if (saved.wizardStep === 4 || saved.wizardStep === 2) {
       openWorkspaceTab('scenes');
     }
     const resolvedSavedIntroOutro = resolveIntroOutroFlags(saved);
@@ -7224,12 +7366,15 @@ export default function App() {
     setMusicPreviewPlaying(false);
     synthPlayerRef.current?.stop();
 
-    let token = getGoogleDriveAccessToken();
+    let token = getYouTubeAccessToken();
     if (!token) {
-      token = await handleDriveArchiveSignIn(true);
+      token = await handleYouTubeSignIn({
+        selectAccount: !youtubeAuthUser?.email,
+        forceConsent: false,
+      });
       if (!token) {
         setYoutubeUploadError(
-          'YouTube Shorts yüklemesi için Google hesabınızla giriş yapıp izin vermelisiniz.',
+          'YouTube Shorts yüklemesi için YouTube hesabınızla giriş yapıp izin vermelisiniz.',
         );
         return;
       }
@@ -7260,8 +7405,8 @@ export default function App() {
         err instanceof YouTubeUnauthorizedError ||
         err instanceof YouTubeInsufficientScopeError
       ) {
-        clearGoogleDriveAccessToken();
-        setDriveArchiveConnected(false);
+        clearYouTubeAccessToken();
+        setYoutubeConnected(false);
         setYoutubeNeedsReconsent(true);
       }
       setYoutubeUploadError(
@@ -7295,27 +7440,31 @@ export default function App() {
     openWorkspaceTab('wizard');
   };
 
-  const activeStudioStep: 1 | 2 | 3 | 4 | 5 =
+  const activeStudioStep: 1 | 2 | 3 | 4 =
     activeTab === 'preview'
-      ? 5
+      ? 4
       : activeTab === 'scenes'
-        ? 4
-        : wizardStep === 2
+        ? 3
+        : wizardStep === 3
           ? 2
-          : wizardStep === 3
-            ? 3
-            : 1;
+          : 1;
 
-  const goToStudioStep = (step: 1 | 2 | 3 | 4 | 5) => {
+  const goToStudioStep = (step: 1 | 2 | 3 | 4) => {
     stopTonePreview();
     setMusicPreviewPlaying(false);
     setPendingQuotaConfirm(null);
-    if (step === 1 || step === 2 || step === 3) {
-      setWizardStep(step);
+    if (step === 1) {
+      setWizardStep(1);
       openWorkspaceTab('wizard');
-    } else if (step === 4) {
+    } else if (step === 2) {
+      setWizardStep(3);
+      setStep3Section('voice');
+      openWorkspaceTab('wizard');
+    } else if (step === 3) {
+      setStep4Section('hook');
       openWorkspaceTab('scenes');
     } else {
+      setStep5Section('export');
       openWorkspaceTab('preview');
     }
   };
@@ -8073,7 +8222,7 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Unified 5-Step Linear Studio Bar when inside Video Stüdyosu */}
+        {/* Unified 4-Step Linear Studio Bar when inside Video Stüdyosu */}
         {(activeTab === 'wizard' ||
           activeTab === 'scenes' ||
           activeTab === 'preview') && (
@@ -8081,16 +8230,15 @@ export default function App() {
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 overflow-x-auto px-4 py-2 sm:px-6">
               <div
                 role="tablist"
-                aria-label="Video Stüdyosu 5 adımlı üretim akışı"
+                aria-label="Video Stüdyosu 4 adımlı üretim akışı"
                 className="inline-flex items-center gap-1 rounded-lg bg-[#221F1C]/5 p-1"
               >
                 {(
                   [
                     {step: 1, label: '1. Senaryo & Kurgu'},
-                    {step: 2, label: '2. Hook & Görsel'},
-                    {step: 3, label: '3. Ton & Müzik'},
-                    {step: 4, label: '4. Sahne Editörü'},
-                    {step: 5, label: '5. 9:16 Önizleme & İndir'},
+                    {step: 2, label: '2. Ton & Müzik'},
+                    {step: 3, label: '3. Hook, Görsel & Sahne Editörü'},
+                    {step: 4, label: '4. 9:16 Önizleme & İndir'},
                   ] as const
                 ).map((item) => {
                   const isStepActive = activeStudioStep === item.step;
@@ -8176,22 +8324,18 @@ export default function App() {
         {activeTab === 'wizard' && (
         <section id="sihirbaz" className="mx-auto max-w-6xl px-6 pt-10 pb-14">
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-stretch">
-            <div
-              className={`flex flex-col justify-between ${
-                wizardStep === 2 && activeStep2Card ? 'lg:col-span-7' : 'lg:col-span-12'
-              }`}
-            >
+            <div className="flex flex-col justify-between lg:col-span-12">
               <div>
                 <p className="text-xs font-medium tracking-wide text-[#B8893A]">
-                  Adım {activeStudioStep} / 5 · Zamansız&apos;ı (@zamansiz.i) Video Stüdyosu
+                  Adım {activeStudioStep} / 4 · Zamansız&apos;ı (@zamansiz.i) Video Stüdyosu
                 </p>
                 <h1 className="mt-3 max-w-2xl font-display text-3xl leading-[1.15] font-semibold tracking-tight text-[#221F1C] text-balance sm:text-5xl">
                   {videoTitle || 'Yeni Video'}
                 </h1>
                 <p className="mt-4 max-w-xl text-sm leading-relaxed text-stone-600 sm:text-base">
-                  Senaryo, görsel ve ses tercihlerini kredi harcamadan kur; 4. adımda
-                  sahneleri son kez kontrol ettikten sonra tek seferde seslendirip
-                  9:16 videonu indir.
+                  Senaryo, ses ve müzik tercihlerini kredi harcamadan kur; 3. adımda
+                  hook, görsel ve sahneleri son kez kontrol ettikten sonra tek seferde
+                  seslendirip 9:16 videonu indir.
                 </p>
               </div>
 
@@ -8224,7 +8368,36 @@ export default function App() {
                   }}
                 />
                 {wizardStep === 1 && (
-                  <div className="space-y-5">
+                  <div className="space-y-3.5">
+                    <SectionAccordion
+                      id="step1-topic"
+                      stepNumber={1}
+                      title="Konu & Giriş Yöntemi"
+                      summary={
+                        scriptSourceMode === 'topic'
+                          ? topicInput.trim() || 'Konu seçilmedi'
+                          : scriptSourceMode === 'write'
+                            ? fullScriptText.trim()
+                              ? 'Kendi senaryon girildi'
+                              : 'Senaryo yazılacak'
+                            : attachedScriptFile?.name || 'Dosya bekleniyor'
+                      }
+                      completed={
+                        scriptSourceMode === 'topic'
+                          ? Boolean(topicInput.trim())
+                          : scriptSourceMode === 'write'
+                            ? Boolean(fullScriptText.trim())
+                            : Boolean(attachedScriptFile)
+                      }
+                      isOpen={step1Section === 'topic'}
+                      onToggle={() =>
+                        setStep1Section((prev) =>
+                          prev === 'topic' ? null : 'topic',
+                        )
+                      }
+                      nextLabel="Sonraki Bölüm: Senaryo Dili & Senaryo Taslağı"
+                      onNext={() => advanceStep1Section('script')}
+                    >
                     <div>
                       <p className="text-sm font-semibold text-stone-900">
                         Adım 1: Senaryonu Nasıl Hazırlayalım?
@@ -8329,6 +8502,7 @@ export default function App() {
                               setCategory(story.category);
                               setScriptPreparedFlag(false);
                               rerenderFramesWithVisuals(story.category, visualDensity);
+                              advanceStep1Section('script');
                             };
 
                             return (
@@ -8676,8 +8850,22 @@ export default function App() {
                         )}
                       </div>
                     )}
+                    </SectionAccordion>
 
-                    {/* Çıkış Formatı & Dil (Senaryo yazım dilini belirler) */}
+                    {/* Çıkış Formatı & Dil + Aktif 5 Sahnelik Senaryo Özeti (Tek Akordiyon) */}
+                    <SectionAccordion
+                      id="step1-script"
+                      stepNumber={2}
+                      title="Senaryo Dili & Aktif Senaryo Taslağı"
+                      summary={`${LANGUAGE_MODES.find((m) => m.id === languageMode)?.label || 'Türkçe'} · ${videoTitle || 'Henüz oluşturulmadı'} (${scenes.filter((sc) => sc.voiceover.trim()).length}/${scenes.length} sahne)`}
+                      completed={scenes.some((sc) => sc.voiceover.trim())}
+                      isOpen={step1Section === 'script'}
+                      onToggle={() =>
+                        setStep1Section((prev) =>
+                          prev === 'script' ? null : 'script',
+                        )
+                      }
+                    >
                     <div>
                       <p className="text-xs font-semibold text-stone-800">
                         Senaryo &amp; Çıkış Dili (9:16 Video + 4:5 Post)
@@ -8856,6 +9044,7 @@ export default function App() {
                         })}
                       </div>
                     </div>
+                    </SectionAccordion>
 
                     {scriptError && (
                       <div className="flex flex-col gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
@@ -8906,7 +9095,7 @@ export default function App() {
                           if (needsBuildNow) {
                             await prepareScriptFromPage1(true);
                           } else {
-                            setWizardStep(2);
+                            goToStudioStep(2);
                           }
                         }}
                         className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-800 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
@@ -8922,251 +9111,23 @@ export default function App() {
                   </div>
                 )}
 
-                {wizardStep === 2 && (
-                  <div className="space-y-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-[#FAF7F0] px-3.5 py-2.5 text-xs text-stone-600">
-                      <div className="min-w-0">
-                        <span className="font-semibold text-stone-900">
-                          Onaylanan Senaryo:
-                        </span>{' '}
-                        {videoTitle} ({scenes.length} sahne)
-                      </div>
-                      <div className="inline-flex items-center gap-2 text-[11px] font-medium text-stone-700 shrink-0">
-                        <span
-                          className="h-3.5 w-3.5 rounded-sm border border-stone-300 shrink-0"
-                          style={{
-                            backgroundColor:
-                              THEME_PALETTES[category].accentHex,
-                          }}
-                        />
-                        <span>
-                          Otomatik Atmosfer:{' '}
-                          <strong className="font-semibold text-stone-900">
-                            {THEME_PALETTES[category].label}
-                          </strong>{' '}
-                          · {THEME_PALETTES[category].accentName}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Giriş Kancası (Hook) Stili — Konu & Senaryo ile %100 Bağlantılı */}
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-semibold text-stone-900">
-                            Giriş Kancası (Hook) — Konuyla Bağlantılı Açılış
-                          </p>
-                          <p className="text-[11px] text-stone-500">
-                            Seçtiğin kanca Sahne 1’i ve görselini anında günceller, Sahne 2’ye doğal bağlanır.
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={isGeneratingHooks || isGeneratingScriptOnly}
-                            onClick={() => void handleRegenerateTopicHooks()}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-[#FAF7F0] px-2.5 py-1 text-[11px] font-semibold text-stone-800 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            <RefreshCw
-                              className={`h-3 w-3 text-amber-800 ${
-                                isGeneratingHooks ? 'animate-spin' : ''
-                              }`}
-                            />
-                            <span>
-                              {isGeneratingHooks
-                                ? 'Kancalar Üretiliyor...'
-                                : 'Konuya Özel Kanca Yenile'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isGeneratingScriptOnly || isGeneratingHooks}
-                            onClick={() => void prepareScriptFromPage1(false)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:border-stone-500 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            <span>Tüm Metni Yeniden Ör</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {(hooksError || scriptError) && (
-                        <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-800">
-                          {hooksError || scriptError}
-                        </div>
-                      )}
-
-                      <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                        {HOOK_STYLES.map((item) => {
-                          const active = hookStyle === item.id;
-                          const liveHook = topicHooks?.[item.id];
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => {
-                                if (liveHook) {
-                                  applyHookOptionToScene1(item.id);
-                                } else {
-                                  setHookStyle(item.id);
-                                  void handleRegenerateTopicHooks(item.id);
-                                }
-                              }}
-                              className={`flex flex-col justify-between rounded-xl border p-3 text-left transition-colors cursor-pointer ${
-                                active
-                                  ? 'border-amber-700 bg-amber-50/80 text-stone-950'
-                                  : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-semibold">
-                                  {item.label}
-                                </span>
-                                {active && (
-                                  <Check className="h-3.5 w-3.5 text-amber-800 shrink-0" />
-                                )}
-                              </div>
-                              <span className="mt-1.5 text-[11px] leading-snug text-stone-600 line-clamp-3">
-                                {liveHook
-                                  ? `“${liveHook.caption}”`
-                                  : item.fallbackDesc}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Live Hook -> Scene 2 Continuity Preview & Direct Unified Edit */}
-                      <div className="mt-3 rounded-xl border border-[#221F1C]/15 bg-[#F5F0E6] p-3 text-xs">
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#B8893A]">
-                          <span>Aktif Sahne 1 — Ekran Yazısı &amp; Dış Ses (Senkron)</span>
-                          <span className="font-mono font-normal text-[#3D3832]">
-                            {scenes[0]?.timecode}
-                          </span>
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={scenes[0]?.voiceover || scenes[0]?.caption || ''}
-                          onChange={(e) =>
-                            updateSceneField(1, 'voiceover', e.target.value)
-                          }
-                          aria-label="Sahne 1 kanca metni"
-                          className="mt-1.5 w-full rounded-lg border border-[#221F1C]/15 bg-white px-2.5 py-1.5 text-xs font-medium leading-relaxed text-[#221F1C] focus:border-[#B8893A] focus:outline-none"
-                        />
-                        {scenes[1]?.voiceover && (
-                          <div className="mt-2 border-t border-[#221F1C]/10 pt-2 text-[11px] text-[#3D3832]">
-                            <span className="font-semibold text-[#221F1C]">
-                              → Sahne 2 Devamı:
-                            </span>{' '}
-                            “{scenes[1].voiceover}”
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Sahne Bazlı Otomatik Çöp Adam Görsel & Animasyon Akışı (Salt Önizleme) */}
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-semibold text-stone-900">
-                            Sahneye Göre Otomatik Çöp Adam Akışı
-                          </p>
-                          <p className="text-[11px] text-stone-500">
-                            Her sahnenin mekânı, karakter pozu, sembolü ve renk atmosferi metne göre otomatik eşleştirildi. Önizlemek için sahneye dokunabilirsin.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            rerenderFramesWithVisuals(undefined, 'dynamic', true)
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-800 hover:border-amber-700 hover:bg-amber-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          <RefreshCw className="h-3 w-3 text-amber-800" />
-                          <span>Görselleri Metinden Yenile</span>
-                        </button>
-                      </div>
-
-                      {/* 5 Auto-Generated Visual Scene Preview Cards */}
-                      <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-                        {dynamicSceneCards.map(({scene, plan, thumbnail}, idx) => {
-                          const selected = idx === activeStep2SceneIndex;
-                          return (
-                            <button
-                              key={scene.id}
-                              type="button"
-                              onClick={() => setActiveStep2SceneIndex(idx)}
-                              className={`flex flex-col overflow-hidden rounded-xl border text-left transition-colors cursor-pointer ${
-                                selected
-                                  ? 'border-amber-700 ring-1 ring-amber-700/40 bg-amber-50/40 text-stone-950'
-                                  : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
-                              }`}
-                            >
-                              <div className="aspect-[9/16] w-full overflow-hidden bg-[#F5EFE2]">
-                                <img
-                                  src={thumbnail}
-                                  alt={`${scene.code} — ${plan.settingLabel}`}
-                                  className="h-full w-full object-cover"
-                                />
-                              </div>
-                              <div className="flex flex-1 flex-col justify-between p-2">
-                                <div>
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="font-mono text-[10px] text-stone-500">
-                                      {scene.code}
-                                    </span>
-                                    {plan.companion && (
-                                      <span className="text-[9px] font-medium text-amber-800">
-                                        2 Figür
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="mt-0.5 truncate text-[11px] font-semibold text-stone-900">
-                                    {plan.settingLabel}
-                                  </p>
-                                  <p className="truncate text-[10px] text-stone-500">
-                                    {plan.symbolLabel}
-                                  </p>
-                                </div>
-                                <span
-                                  className={`mt-1.5 text-[10px] font-medium ${
-                                    selected ? 'text-amber-800' : 'text-stone-400'
-                                  }`}
-                                >
-                                  {selected ? 'Canlı Önizleniyor' : 'Önizle'}
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-4">
-                      <button
-                        type="button"
-                        onClick={() => setWizardStep(1)}
-                        className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
-                      >
-                        Geri
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          stopTonePreview();
-                          setWizardStep(3);
-                        }}
-                        className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <span>Hook'u Onayla</span>
-                        <ArrowRight className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {wizardStep === 3 && (
-                  <div className="space-y-5">
+                  <div className="space-y-3.5">
+                    <SectionAccordion
+                      id="step3-voice"
+                      stepNumber={1}
+                      title="Dış Seslendirmeci & Deneme Kütüphanesi"
+                      summary={`${selectedPreset.label} (${narratorTab === 'elevenlabs' ? 'ElevenLabs' : narratorTab === 'free' ? 'Kotasız' : 'Gemini'})`}
+                      completed={Boolean(selectedPreset)}
+                      isOpen={step3Section === 'voice'}
+                      onToggle={() =>
+                        setStep3Section((prev) =>
+                          prev === 'voice' ? null : 'voice',
+                        )
+                      }
+                      nextLabel="Sonraki Bölüm: Arka Plan Müziği Seçimi"
+                      onNext={() => advanceStep3Section('music')}
+                    >
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -9499,6 +9460,7 @@ export default function App() {
                                     }
                                   }
                                 }
+                                advanceStep3Section('music');
                               }}
                               className={`flex flex-col rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                                 active
@@ -9879,7 +9841,21 @@ export default function App() {
                         </button>
                       </div>
                     </div>
+                    </SectionAccordion>
 
+                    <SectionAccordion
+                      id="step3-music"
+                      stepNumber={2}
+                      title="Arka Plan Müziği & Ritim Seçimi"
+                      summary={activeMusicLabel}
+                      completed
+                      isOpen={step3Section === 'music'}
+                      onToggle={() =>
+                        setStep3Section((prev) =>
+                          prev === 'music' ? null : 'music',
+                        )
+                      }
+                    >
                     <div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -10131,7 +10107,13 @@ export default function App() {
                                   {!isSignatureCurrentlyActive && (
                                     <button
                                       type="button"
-                                      onClick={() => applyTopicSignatureEntry(currentSignature, false)}
+                                      onClick={() => {
+                                        applyTopicSignatureEntry(
+                                          currentSignature,
+                                          false,
+                                        );
+                                        setStep3Section(null);
+                                      }}
                                       className="rounded-md border border-amber-700 bg-amber-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-800 cursor-pointer"
                                     >
                                       Uygula
@@ -10217,7 +10199,10 @@ export default function App() {
                                         <div className="flex items-center gap-1 shrink-0">
                                           <button
                                             type="button"
-                                            onClick={() => applyTopicSignatureEntry(saved, false)}
+                                            onClick={() => {
+                                              applyTopicSignatureEntry(saved, false);
+                                              setStep3Section(null);
+                                            }}
                                             className="rounded border border-stone-200 bg-[#FAF7F0] px-1.5 py-0.5 text-[10px] font-medium text-stone-700 hover:border-amber-700 cursor-pointer"
                                           >
                                             Seç
@@ -10798,6 +10783,7 @@ export default function App() {
                         )}
                       </div>
                     </div>
+                    </SectionAccordion>
 
                     <div className="rounded-xl border border-stone-200/90 bg-[#FAF7F0] px-4 py-3 text-xs text-stone-600">
                       <span className="font-medium text-stone-900">
@@ -10904,18 +10890,18 @@ export default function App() {
                     <p className="rounded-xl border border-[#B8893A]/25 bg-[#FAF7F0] px-3.5 py-2 text-[11px] leading-relaxed text-[#3D3832]">
                       Bu adımda toplu seslendirme kredisi harcanmaz.{' '}
                       <strong className="font-semibold text-[#221F1C]">
-                        4. Adım (Sahne Editörü)
+                        3. Adım (Hook, Görsel &amp; Sahne Editörü)
                       </strong>{' '}
-                      ekranında tüm sahneleri son kez kontrol edip onayladığında tek seferde seslendirilir.
+                      ekranında açılış kancasını, görselleri ve tüm sahneleri son kez kontrol edip onayladığında tek seferde seslendirilir.
                     </p>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 pt-4">
                       <button
                         type="button"
-                        onClick={() => goToStudioStep(2)}
+                        onClick={() => goToStudioStep(1)}
                         className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 cursor-pointer"
                       >
-                        ← Geri
+                        ← 1. Senaryo &amp; Kurgu
                       </button>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -10954,7 +10940,7 @@ export default function App() {
                           onClick={() =>
                             void handleBuildNewVideo({anchor: 'step3-bottom'})
                           }
-                          title="Sahne Editörünü atlayıp doğrudan seslendir ve 9:16 önizlemeye geç"
+                          title="Hook & Sahne Editörünü atlayıp doğrudan seslendir ve 9:16 önizlemeye geç"
                           className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2.5 text-xs font-medium text-stone-700 hover:border-amber-700 hover:text-stone-950 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
                           <Film className="h-3.5 w-3.5 text-amber-800" />
@@ -10969,10 +10955,10 @@ export default function App() {
 
                         <button
                           type="button"
-                          onClick={() => goToStudioStep(4)}
+                          onClick={() => goToStudioStep(3)}
                           className="inline-flex items-center gap-2 rounded-lg bg-[#221F1C] px-5 py-2.5 text-sm font-medium text-[#F5F0E6] hover:bg-[#3D3832] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          <span>Son Kontrole Geç: Sahne Editörü</span>
+                          <span>Sonraki Adım: Hook, Görsel &amp; Sahne Editörü</span>
                           <ArrowRight className="h-4 w-4 text-[#D6A954]" />
                         </button>
                       </div>
@@ -10981,55 +10967,6 @@ export default function App() {
                 )}
               </div>
             </div>
-
-            {/* Hero Visual Card: live preview of the selected scene on Step 2 only */}
-            {wizardStep === 2 && activeStep2Card && (
-            <div className="lg:col-span-5">
-              <div className="h-full overflow-hidden rounded-2xl border border-[#221F1C]/15 bg-[#F5F0E6] p-3">
-                <div className="relative h-full min-h-[400px] overflow-hidden rounded-xl bg-[#F5F0E6]">
-                  {wizardStep === 2 && activeStep2Card ? (
-                    <>
-                      <AnimatedSceneCanvas
-                        scene={{
-                          ...activeStep2Card.scene,
-                          setting: activeStep2Card.plan.setting,
-                          pose: activeStep2Card.plan.pose,
-                          prop: activeStep2Card.plan.prop,
-                          companion: activeStep2Card.plan.companion,
-                          mood: activeStep2Card.plan.mood,
-                        }}
-                        category={category}
-                        density="dynamic"
-                        sceneIndex={activeStep2SceneIndex}
-                        animate={true}
-                        className="h-full w-full object-cover object-bottom"
-                      />
-                      <div className="pointer-events-none absolute inset-x-0 top-[10%] max-h-[26%] overflow-hidden px-6">
-                        <p className="mx-auto max-w-[20ch] line-clamp-3 text-center font-display text-base sm:text-lg leading-snug font-semibold text-[#221F1C] drop-shadow-[0_1px_2px_rgba(245,240,230,0.9)]">
-                          {activeStep2Card.scene.voiceover ||
-                            activeStep2Card.scene.caption ||
-                            topicHooks?.[hookStyle]?.caption ||
-                            videoTitle}
-                        </p>
-                      </div>
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#221F1C]/85 via-[#221F1C]/35 to-transparent p-5 text-[#F5F0E6]">
-                        <p className="text-xs text-[#D6A954]">
-                          {activeStep2Card.scene.code} ·{' '}
-                          {SCENE_SETTING_LABELS[activeStep2Card.plan.setting]} ·{' '}
-                          {SCENE_PROP_LABELS[activeStep2Card.plan.prop] ??
-                            activeStep2Card.plan.symbolLabel}
-                          {activeStep2Card.plan.companion ? ' · 2 Figür' : ''}
-                        </p>
-                        <p className="mt-1 font-display text-base leading-snug">
-                          {activeStep2Card.scene.title}
-                        </p>
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-            )}
           </div>
         </section>
         )}
@@ -11041,13 +10978,13 @@ export default function App() {
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
               <p className="text-xs font-medium text-[#B8893A]">
-                Adım 4 / 5 · Nihai Sahne Kontrolü &amp; Seslendirme
+                Adım 3 / 4 · Hook, Görsel &amp; Nihai Sahne Kontrolü
               </p>
               <h2 className="mt-1 font-display text-3xl font-semibold tracking-tight text-[#221F1C]">
-                Detaylı Sahne Editörü (Son Kontrol)
+                Hook, Görsel &amp; Sahne Editörü
               </h2>
               <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-[#3D3832]">
-                Metin, süre ve görselleri burada son haline getir; düzenleme yaparken ses kredisi harcanmaz. Hazır olduğunda onaylayıp tek seferde seslendir ve 9:16 önizlemeye geç.
+                Açılış kancasını, sahne görsellerini, metin ve süreleri tek ekranda son haline getir; düzenleme yaparken ses kredisi harcanmaz. Hazır olduğunda onaylayıp tek seferde seslendir ve 9:16 önizlemeye geç.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -11064,6 +11001,17 @@ export default function App() {
               >
                 {renderQuotaLines()}
               </span>
+              <button
+                type="button"
+                onClick={() =>
+                  rerenderFramesWithVisuals(undefined, 'dynamic', true)
+                }
+                title="Tüm sahne görsellerini güncel metinlere göre yeniden üret"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#221F1C]/20 bg-white px-3 py-2 text-xs font-medium text-[#221F1C] hover:border-[#B8893A] hover:bg-[#FAF7F0] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-[#B8893A]" />
+                <span>Görselleri Yenile</span>
+              </button>
               {(topicInput.trim() || videoTitle.trim()) && (
                 <button
                   type="button"
@@ -11194,7 +11142,298 @@ export default function App() {
             </div>
           )}
 
-          <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-6 space-y-4">
+            <SectionAccordion
+              id="step4-hook"
+              stepNumber={1}
+              title="Giriş Kancası (Hook) & Canlı Görsel Önizleme"
+              summary={`${HOOK_STYLES.find((h) => h.id === hookStyle)?.label || hookStyle} · ${scenes[activeStep2SceneIndex]?.code || 'Sahne 01'} önizleniyor`}
+              completed
+              isOpen={step4Section === 'hook'}
+              onToggle={() =>
+                setStep4Section((prev) => (prev === 'hook' ? null : 'hook'))
+              }
+              nextLabel="Sonraki Bölüm: 5 Sahnelik Sahne Editörü"
+              onNext={() => advanceStep4Section('scenes')}
+            >
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-[#FAF7F0] px-3.5 py-2.5 text-xs text-stone-600">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-stone-900">
+                      Onaylanan Senaryo:
+                    </span>{' '}
+                    {videoTitle} ({scenes.length} sahne)
+                  </div>
+                  <div className="inline-flex items-center gap-2 text-[11px] font-medium text-stone-700 shrink-0">
+                    <span
+                      className="h-3.5 w-3.5 rounded-sm border border-stone-300 shrink-0"
+                      style={{
+                        backgroundColor: THEME_PALETTES[category].accentHex,
+                      }}
+                    />
+                    <span>
+                      Otomatik Atmosfer:{' '}
+                      <strong className="font-semibold text-stone-900">
+                        {THEME_PALETTES[category].label}
+                      </strong>{' '}
+                      · {THEME_PALETTES[category].accentName}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+                  <div className="space-y-4 lg:col-span-7">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-stone-900">
+                            Giriş Kancası (Hook) — Konuyla Bağlantılı Açılış
+                          </p>
+                          <p className="text-[11px] text-stone-500">
+                            Seçtiğin kanca Sahne 1’i ve görselini anında günceller, Sahne 2’ye doğal bağlanır.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isGeneratingHooks || isGeneratingScriptOnly}
+                            onClick={() => void handleRegenerateTopicHooks()}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-[#FAF7F0] px-2.5 py-1.5 text-[11px] font-semibold text-stone-800 hover:border-amber-700 hover:bg-amber-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 text-amber-800 ${
+                                isGeneratingHooks ? 'animate-spin' : ''
+                              }`}
+                            />
+                            <span>
+                              {isGeneratingHooks
+                                ? 'Kancalar Üretiliyor...'
+                                : 'Konuya Özel Kanca Yenile'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isGeneratingScriptOnly || isGeneratingHooks}
+                            onClick={() => void prepareScriptFromPage1(false)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-700 hover:border-stone-500 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <span>Tüm Metni Yeniden Ör</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {hooksError && (
+                        <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-800">
+                          {hooksError}
+                        </div>
+                      )}
+
+                      <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        {HOOK_STYLES.map((item) => {
+                          const active = hookStyle === item.id;
+                          const liveHook = topicHooks?.[item.id];
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                if (liveHook) {
+                                  applyHookOptionToScene1(item.id);
+                                } else {
+                                  setHookStyle(item.id);
+                                  void handleRegenerateTopicHooks(item.id);
+                                }
+                                advanceStep4Section('scenes');
+                              }}
+                              className={`flex flex-col justify-between rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-amber-700 bg-amber-50/80 text-stone-950'
+                                  : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold">
+                                  {item.label}
+                                </span>
+                                {active && (
+                                  <Check className="h-3.5 w-3.5 text-amber-800 shrink-0" />
+                                )}
+                              </div>
+                              <span className="mt-1.5 text-[11px] leading-snug text-stone-600 line-clamp-3">
+                                {liveHook
+                                  ? `“${liveHook.caption}”`
+                                  : item.fallbackDesc}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Live Hook -> Scene 2 Continuity Preview & Direct Unified Edit */}
+                      <div className="mt-3 rounded-xl border border-[#221F1C]/15 bg-[#F5F0E6] p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#B8893A]">
+                          <span>Aktif Sahne 1 — Ekran Yazısı &amp; Dış Ses (Senkron)</span>
+                          <span className="font-mono font-normal text-[#3D3832]">
+                            {scenes[0]?.timecode}
+                          </span>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={scenes[0]?.voiceover || scenes[0]?.caption || ''}
+                          onChange={(e) =>
+                            updateSceneField(1, 'voiceover', e.target.value)
+                          }
+                          aria-label="Sahne 1 kanca metni"
+                          className="mt-1.5 w-full rounded-lg border border-[#221F1C]/15 bg-white px-2.5 py-1.5 text-xs font-medium leading-relaxed text-[#221F1C] focus:border-[#B8893A] focus:outline-none"
+                        />
+                        {scenes[1]?.voiceover && (
+                          <div className="mt-2 border-t border-[#221F1C]/10 pt-2 text-[11px] text-[#3D3832]">
+                            <span className="font-semibold text-[#221F1C]">
+                              → Sahne 2 Devamı:
+                            </span>{' '}
+                            “{scenes[1].voiceover}”
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 5 Auto-Generated Visual Scene Switcher Strip */}
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-stone-900">
+                            Sahneye Göre Otomatik Çöp Adam Akışı
+                          </p>
+                          <p className="text-[11px] text-stone-500">
+                            Canlı önizlemede görmek istediğin sahneye dokun.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            rerenderFramesWithVisuals(undefined, 'dynamic', true)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-800 hover:border-amber-700 hover:bg-amber-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <RefreshCw className="h-3 w-3 text-amber-800" />
+                          <span>Görselleri Metinden Yenile</span>
+                        </button>
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                        {dynamicSceneCards.map(({scene, plan, thumbnail}, idx) => {
+                          const selected = idx === activeStep2SceneIndex;
+                          return (
+                            <button
+                              key={scene.id}
+                              type="button"
+                              onClick={() => setActiveStep2SceneIndex(idx)}
+                              className={`flex flex-col overflow-hidden rounded-xl border text-left transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-amber-700 ring-1 ring-amber-700/40 bg-amber-50/40 text-stone-950'
+                                  : 'border-stone-200 bg-white text-stone-700 hover:border-stone-300'
+                              }`}
+                            >
+                              <div className="aspect-[9/16] w-full overflow-hidden bg-[#F5EFE2]">
+                                <img
+                                  src={thumbnail}
+                                  alt={`${scene.code} — ${plan.settingLabel}`}
+                                  className="h-full w-full object-cover"
+                                />
+                              </div>
+                              <div className="flex flex-1 flex-col justify-between p-2">
+                                <div>
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="font-mono text-[10px] text-stone-500">
+                                      {scene.code}
+                                    </span>
+                                    {plan.companion && (
+                                      <span className="text-[9px] font-medium text-amber-800">
+                                        2 Figür
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 truncate text-[11px] font-semibold text-stone-900">
+                                    {plan.settingLabel}
+                                  </p>
+                                </div>
+                                <span
+                                  className={`mt-1 text-[10px] font-medium ${
+                                    selected ? 'text-amber-800' : 'text-stone-400'
+                                  }`}
+                                >
+                                  {selected ? 'Önizleniyor' : 'Önizle'}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Live Animated Scene Preview Canvas */}
+                  {activeStep2Card && (
+                    <div className="lg:col-span-5">
+                      <div className="overflow-hidden rounded-2xl border border-[#221F1C]/15 bg-[#F5F0E6] p-3">
+                        <div className="relative aspect-[9/16] max-h-[520px] w-full overflow-hidden rounded-xl bg-[#F5F0E6]">
+                          <AnimatedSceneCanvas
+                            scene={{
+                              ...activeStep2Card.scene,
+                              setting: activeStep2Card.plan.setting,
+                              pose: activeStep2Card.plan.pose,
+                              prop: activeStep2Card.plan.prop,
+                              companion: activeStep2Card.plan.companion,
+                              mood: activeStep2Card.plan.mood,
+                            }}
+                            category={category}
+                            density="dynamic"
+                            sceneIndex={activeStep2SceneIndex}
+                            animate={true}
+                            className="h-full w-full object-cover object-bottom"
+                          />
+                          <div className="pointer-events-none absolute inset-x-0 top-[10%] max-h-[26%] overflow-hidden px-6">
+                            <p className="mx-auto max-w-[20ch] line-clamp-3 text-center font-display text-base sm:text-lg leading-snug font-semibold text-[#221F1C] drop-shadow-[0_1px_2px_rgba(245,240,230,0.9)]">
+                              {activeStep2Card.scene.voiceover ||
+                                activeStep2Card.scene.caption ||
+                                topicHooks?.[hookStyle]?.caption ||
+                                videoTitle}
+                            </p>
+                          </div>
+                          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#221F1C]/85 via-[#221F1C]/35 to-transparent p-4 text-[#F5F0E6]">
+                            <p className="text-xs text-[#D6A954]">
+                              {activeStep2Card.scene.code} ·{' '}
+                              {SCENE_SETTING_LABELS[activeStep2Card.plan.setting]} ·{' '}
+                              {SCENE_PROP_LABELS[activeStep2Card.plan.prop] ??
+                                activeStep2Card.plan.symbolLabel}
+                              {activeStep2Card.plan.companion ? ' · 2 Figür' : ''}
+                            </p>
+                            <p className="mt-1 font-display text-sm leading-snug">
+                              {activeStep2Card.scene.title}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </SectionAccordion>
+
+            <SectionAccordion
+              id="step4-scenes"
+              stepNumber={2}
+              title="5 Sahnelik Nihai Metin, Görsel & Seslendirme"
+              summary={`${generatedCount}/${scenes.length} sahne seslendirildi${staleVoiceSceneIds.length > 0 ? ` · ${staleVoiceSceneIds.length} sahne güncellenecek` : ''}`}
+              completed={scenes.length > 0 && staleVoiceSceneIds.length === 0}
+              isOpen={step4Section === 'scenes'}
+              onToggle={() =>
+                setStep4Section((prev) => (prev === 'scenes' ? null : 'scenes'))
+              }
+              nextLabel="Sonraki Bölüm: Dış Ses ve Müzik Mikseri"
+              onNext={() => advanceStep4Section('mixer')}
+            >
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {scenes.map((scene, index) => {
               const sceneAudio = sceneAudios[scene.id];
               const isSceneUpdating = Boolean(regeneratingSceneIds[scene.id]);
@@ -11497,20 +11736,33 @@ export default function App() {
               );
             })}
           </div>
+            </SectionAccordion>
+          </div>
         </section>
 
         {/* Fine-Tuning Mixer & Sound Controls */}
         <section
           id="ses-studyo"
-          className="border-t border-stone-200 bg-white/60 py-14"
+          className="border-t border-stone-200 bg-white/60 py-10"
         >
           <div className="mx-auto max-w-6xl px-6">
+            <SectionAccordion
+              id="step4-mixer"
+              stepNumber={3}
+              title="Dış Ses ve Müzik Mikseri"
+              summary={`Dış ses %${Math.round(voiceVolume * 100)} · Müzik ${musicEnabled ? `%${Math.round(musicVolume * 100)} (${synthBpm} BPM)` : 'Kapalı'}`}
+              completed
+              isOpen={step4Section === 'mixer'}
+              onToggle={() =>
+                setStep4Section((prev) => (prev === 'mixer' ? null : 'mixer'))
+              }
+            >
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div>
                 <p className="text-xs font-medium text-amber-800">
-                  Bölüm 02 · Ses ve Altyapı İnce Ayar
+                  Bölüm 03 · Ses ve Altyapı İnce Ayar
                 </p>
-                <h2 className="mt-1 font-display text-3xl font-semibold tracking-tight text-stone-950">
+                <h2 className="mt-1 font-display text-2xl font-semibold tracking-tight text-stone-950">
                   Dış Ses ve Müzik Mikseri
                 </h2>
               </div>
@@ -11718,15 +11970,16 @@ export default function App() {
                 </div>
               </div>
             </div>
+            </SectionAccordion>
 
-            {/* Step 4 Bottom Linear Flow Bar */}
+            {/* Step 3 Bottom Linear Flow Bar */}
             <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#221F1C]/15 bg-white/90 px-5 py-4">
               <button
                 type="button"
-                onClick={() => goToStudioStep(3)}
+                onClick={() => goToStudioStep(2)}
                 className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer"
               >
-                <span>← 3. Ton &amp; Müzik&apos;e Dön</span>
+                <span>← 2. Ton &amp; Müzik&apos;e Dön</span>
               </button>
 
               <button
@@ -12004,7 +12257,7 @@ export default function App() {
 
               <div className="lg:col-span-7">
                 <p className="text-xs font-medium text-amber-800">
-                  Adım 5 / 5 · 9:16 Reels Önizleme &amp; İndirme
+                  Adım 4 / 4 · 9:16 Reels Önizleme &amp; İndirme
                 </p>
                 <h2 className="mt-1 font-display text-3xl font-semibold tracking-tight text-stone-950">
                   Dikey Akış Önizlemesi &amp; Video İndirme
@@ -12018,8 +12271,30 @@ export default function App() {
                     : 'Dilerseniz aşağıdan kapanış (Outro) kartını açıp son sözün ardından müzik yükselişi ekleyebilirsiniz.'}
                 </p>
 
+                <div className="mt-5 space-y-3.5">
+                  <SectionAccordion
+                    id="step5-export"
+                    stepNumber={1}
+                    title="Oynat, İndir, Drive & YouTube Shorts"
+                    summary={
+                      youtubeUploadResult
+                        ? 'YouTube Shorts yüklendi'
+                        : exportedVideoUrl
+                          ? '1080p MP4 hazır'
+                          : '1080p MP4 · Drive · YouTube Shorts'
+                    }
+                    completed={Boolean(exportedVideoUrl || youtubeUploadResult)}
+                    isOpen={step5Section === 'export'}
+                    onToggle={() =>
+                      setStep5Section((prev) =>
+                        prev === 'export' ? null : 'export',
+                      )
+                    }
+                    nextLabel="Sonraki Bölüm: Intro, Outro & Ses Ayarları"
+                    onNext={() => advanceStep5Section('intro-outro')}
+                  >
                 {/* Primary Controls */}
-                <div className="mt-6 flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     disabled={isGeneratingVoice || isBuildingVideo}
@@ -12315,9 +12590,25 @@ export default function App() {
                     )}
                   </div>
                 )}
+                  </SectionAccordion>
 
+                  <SectionAccordion
+                    id="step5-intro-outro"
+                    stepNumber={2}
+                    title="Intro, Outro & Ses Dengesi"
+                    summary={`Intro: ${includeIntro ? `${DEFAULT_INTRO_DURATION_SEC} sn` : 'Kapalı'} · Outro: ${includeOutro ? `${outroDurationSec} sn` : 'Kapalı'}`}
+                    completed
+                    isOpen={step5Section === 'intro-outro'}
+                    onToggle={() =>
+                      setStep5Section((prev) =>
+                        prev === 'intro-outro' ? null : 'intro-outro',
+                      )
+                    }
+                    nextLabel="Sonraki Bölüm: Sahne Zaman Çizelgesi"
+                    onNext={() => advanceStep5Section('timeline')}
+                  >
                 {/* Independent Intro & Outro Controls */}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white/80 px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white/80 px-4 py-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -12432,9 +12723,23 @@ export default function App() {
                     </a>
                   </div>
                 )}
+                  </SectionAccordion>
 
+                  <SectionAccordion
+                    id="step5-timeline"
+                    stepNumber={3}
+                    title="Sahne Zaman Çizelgesi"
+                    summary={`${previewPhase === 'intro' ? 'Intro' : previewPhase === 'outro' ? 'Outro' : scenes[activeSceneIndex]?.code || 'Sahne 01'} · ${scenes.length} sahne`}
+                    completed
+                    isOpen={step5Section === 'timeline'}
+                    onToggle={() =>
+                      setStep5Section((prev) =>
+                        prev === 'timeline' ? null : 'timeline',
+                      )
+                    }
+                  >
                 {/* Timeline Selector List (Intro + 5 Scenes + Outro) */}
-                <div className="mt-6 divide-y divide-stone-200 overflow-hidden rounded-xl border-y border-stone-200 bg-white/60">
+                <div className="divide-y divide-stone-200 overflow-hidden rounded-xl border-y border-stone-200 bg-white/60">
                   {includeIntro && (
                     <button
                       type="button"
@@ -12566,15 +12871,17 @@ export default function App() {
                     </button>
                   )}
                 </div>
+                  </SectionAccordion>
+                </div>
 
-                {/* Step 5 Linear Navigation: Back to Step 4 or Handoff to 4:5 Post */}
+                {/* Step 4 Linear Navigation: Back to Step 3 or Handoff to 4:5 Post */}
                 <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[#221F1C]/12 pt-5">
                   <button
                     type="button"
-                    onClick={() => goToStudioStep(4)}
+                    onClick={() => goToStudioStep(3)}
                     className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer"
                   >
-                    <span>← 4. Sahne Editörüne Dön</span>
+                    <span>← 3. Hook, Görsel &amp; Sahne Editörüne Dön</span>
                   </button>
 
                   <button
@@ -12689,9 +12996,29 @@ export default function App() {
               </div>
             )}
 
+            <div className="mt-6 space-y-3.5">
+              <SectionAccordion
+                id="carousel-angle"
+                stepNumber={1}
+                title="Post Açısı: Reels'ten Farklı Bir Perspektif"
+                summary={
+                  CAROUSEL_ANGLES.find(
+                    (a) => a.id === (appliedCarouselAngle || carouselAngle),
+                  )?.label || 'Varsayılan açı'
+                }
+                completed={Boolean(appliedCarouselAngle)}
+                isOpen={carouselSection === 'angle'}
+                onToggle={() =>
+                  setCarouselSection((prev) =>
+                    prev === 'angle' ? null : 'angle',
+                  )
+                }
+                nextLabel="Sonraki Bölüm: 4:5 Slayt Önizleme & Düzenleme"
+                onNext={() => advanceCarouselSection('slides')}
+              >
             <div
               data-testid="carousel-angle-panel"
-              className="mt-6 rounded-2xl border border-[#B8893A]/35 bg-[#FAF7F0] p-4 sm:p-5"
+              className="rounded-2xl border border-[#B8893A]/35 bg-[#FAF7F0] p-4 sm:p-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -12748,7 +13075,10 @@ export default function App() {
                 <button
                   type="button"
                   disabled={isRewritingCarousel}
-                  onClick={() => void handleRewriteCarouselAngle()}
+                  onClick={async () => {
+                    await handleRewriteCarouselAngle();
+                    advanceCarouselSection('slides');
+                  }}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#221F1C] px-4 py-2 text-xs font-medium text-[#F5F0E6] hover:bg-[#3D3832] disabled:opacity-60 cursor-pointer"
                 >
                   {isRewritingCarousel ? (
@@ -12786,8 +13116,24 @@ export default function App() {
                 izleyenlere yeni bir şey verir ve kaydedilir.
               </p>
             </div>
+              </SectionAccordion>
 
-            <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
+              <SectionAccordion
+                id="carousel-slides"
+                stepNumber={2}
+                title="4:5 Slayt Önizleme & Metin Düzenleme"
+                summary={`${carouselSlides.length || 7} slayt · Slayt ${activeSlideIndex + 1} seçili`}
+                completed={carouselSlides.length > 0}
+                isOpen={carouselSection === 'slides'}
+                onToggle={() =>
+                  setCarouselSection((prev) =>
+                    prev === 'slides' ? null : 'slides',
+                  )
+                }
+                nextLabel="Sonraki Bölüm: Reels & Carousel Açıklamaları"
+                onNext={() => advanceCarouselSection('copy')}
+              >
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
               <div className="lg:col-span-5 flex flex-col items-center">
                 <div className="relative w-full max-w-[360px] overflow-hidden rounded-2xl border border-stone-200 bg-[#F4EFE4] p-2.5 shadow-sm">
                   <div className="relative aspect-[4/5] w-full overflow-hidden rounded-xl bg-[#F5EFE2]">
@@ -13003,7 +13349,23 @@ export default function App() {
                 </div>
               </div>
             </div>
+              </SectionAccordion>
 
+              <SectionAccordion
+                id="carousel-copy"
+                stepNumber={3}
+                title="Reels & Carousel Sosyal Medya Açıklamaları"
+                summary="Instagram Reels + Carousel metinleri ve etiketler"
+                completed
+                isOpen={carouselSection === 'copy'}
+                onToggle={() =>
+                  setCarouselSection((prev) =>
+                    prev === 'copy' ? null : 'copy',
+                  )
+                }
+                nextLabel="Sonraki Bölüm: Google Drive Bulut Yedekleme"
+                onNext={() => advanceCarouselSection('drive')}
+              >
             {/* Topic-Aligned Reels & Carousel Social Captions + Hashtags */}
             <SocialPublishCopyPanel
               videoTitle={videoTitle}
@@ -13022,7 +13384,23 @@ export default function App() {
               copiedId={copiedId}
               onCopy={handleCopy}
             />
+              </SectionAccordion>
 
+              <SectionAccordion
+                id="carousel-drive"
+                stepNumber={4}
+                title="Google Drive Bulut Yedekleme & Arşiv"
+                summary={
+                  driveArchiveUser?.email || 'Drive yedekleme & proje yükleme'
+                }
+                completed={driveArchiveConnected}
+                isOpen={carouselSection === 'drive'}
+                onToggle={() =>
+                  setCarouselSection((prev) =>
+                    prev === 'drive' ? null : 'drive',
+                  )
+                }
+              >
             {/* Google Drive Cloud Backup & Archive */}
             <GoogleDrivePanel
               videoTitle={videoTitle}
@@ -13192,6 +13570,8 @@ export default function App() {
                 }
               }}
             />
+              </SectionAccordion>
+            </div>
           </div>
         </section>
         )}
@@ -13448,11 +13828,12 @@ export default function App() {
         defaultDescription={`${(customReelsCaption.trim() || generatedSocialCopy.reelsCaption).trim()}\n\n${(customHashtagsText.trim() || generatedSocialCopy.hashtagLine).trim()}`.trim()}
         hashtags={generatedSocialCopy.hashtags}
         language={languageMode}
-        connectedEmail={driveArchiveUser?.email ?? null}
-        hasAccessToken={
-          driveArchiveConnected && Boolean(getGoogleDriveAccessToken())
-        }
-        isSigningIn={isDriveArchiveLoggingIn}
+        connectedEmail={youtubeAuthUser?.email ?? null}
+        connectedDisplayName={youtubeAuthUser?.displayName ?? null}
+        driveEmail={driveArchiveUser?.email ?? null}
+        hasAccessToken={youtubeConnected && Boolean(getYouTubeAccessToken())}
+        isSigningIn={isYouTubeSigningIn}
+        isSigningOut={isYouTubeSigningOut}
         uploadPhase={youtubeUploadPhase}
         uploadProgress={youtubeUploadProgress}
         uploadError={youtubeUploadError}
@@ -13467,11 +13848,10 @@ export default function App() {
           }
           setIsYouTubeModalOpen(false);
         }}
-        onSignIn={async (forceConsent = true) => {
-          setYoutubeUploadError(null);
-          setYoutubeNeedsReconsent(false);
-          await handleDriveArchiveSignIn(forceConsent);
+        onSignIn={async (options) => {
+          await handleYouTubeSignIn(options);
         }}
+        onSignOut={handleYouTubeSignOut}
         onConfirmUpload={handleConfirmYouTubeShortsUpload}
       />
 

@@ -3,8 +3,10 @@ import {
   CalendarClock,
   Check,
   ExternalLink,
+  LogOut,
   RefreshCw,
   Upload,
+  UserRoundCheck,
   X,
   Youtube,
 } from 'lucide-react';
@@ -23,15 +25,22 @@ interface YouTubeShortsUploadModalProps {
   hashtags: string[];
   language: 'tr' | 'en' | 'bilingual';
   connectedEmail: string | null;
+  connectedDisplayName: string | null;
+  driveEmail: string | null;
   hasAccessToken: boolean;
   isSigningIn: boolean;
+  isSigningOut: boolean;
   uploadPhase: 'idle' | 'rendering' | 'uploading' | 'done';
   uploadProgress: number;
   uploadError: string | null;
   needsReconsent: boolean;
   uploadResult: YouTubeShortsUploadResult | null;
   onClose: () => void;
-  onSignIn: (forceConsent?: boolean) => Promise<void>;
+  onSignIn: (options?: {
+    selectAccount?: boolean;
+    forceConsent?: boolean;
+  }) => Promise<void>;
+  onSignOut: () => Promise<void>;
   onConfirmUpload: (metadata: YouTubeShortsUploadMetadataInput) => Promise<void>;
 }
 
@@ -42,6 +51,29 @@ function getDefaultScheduleLocalValue(): string {
   return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
 }
 
+function GoogleLogoSvg() {
+  return (
+    <svg viewBox="0 0 48 48" className="h-4 w-4 shrink-0" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  );
+}
+
 export function YouTubeShortsUploadModal({
   isOpen,
   defaultTitle,
@@ -49,8 +81,11 @@ export function YouTubeShortsUploadModal({
   hashtags,
   language,
   connectedEmail,
+  connectedDisplayName,
+  driveEmail,
   hasAccessToken,
   isSigningIn,
+  isSigningOut,
   uploadPhase,
   uploadProgress,
   uploadError,
@@ -58,6 +93,7 @@ export function YouTubeShortsUploadModal({
   uploadResult,
   onClose,
   onSignIn,
+  onSignOut,
   onConfirmUpload,
 }: YouTubeShortsUploadModalProps) {
   const [title, setTitle] = useState('');
@@ -86,6 +122,7 @@ export function YouTubeShortsUploadModal({
   if (!isOpen) return null;
 
   const isBusy = uploadPhase === 'rendering' || uploadPhase === 'uploading';
+  const isAuthBusy = isSigningIn || isSigningOut;
   const scheduleIso =
     scheduleEnabled && scheduleLocal
       ? new Date(scheduleLocal).toISOString()
@@ -93,9 +130,24 @@ export function YouTubeShortsUploadModal({
   const isScheduleValid =
     !scheduleEnabled ||
     (Boolean(scheduleIso) && Date.parse(scheduleIso!) > Date.now() + 60_000);
+  const isDifferentFromDrive = Boolean(
+    connectedEmail &&
+      driveEmail &&
+      connectedEmail.toLowerCase() !== driveEmail.toLowerCase(),
+  );
+
+  const canUploadWithSavedAccount = Boolean(connectedEmail);
 
   const handleSubmit = async () => {
-    if (isBusy || !title.trim() || !isScheduleValid) return;
+    if (
+      isBusy ||
+      isAuthBusy ||
+      !canUploadWithSavedAccount ||
+      !title.trim() ||
+      !isScheduleValid
+    ) {
+      return;
+    }
     await onConfirmUpload({
       title: title.trim(),
       description: description.trim(),
@@ -129,7 +181,7 @@ export function YouTubeShortsUploadModal({
                 YouTube Shorts&apos;a Yükle
               </h3>
               <p className="text-[11px] text-stone-600">
-                9:16 dikey MP4 videon onayından sonra doğrudan YouTube kanalına yüklenir.
+                Google Drive oturumundan bağımsız olarak istediğin YouTube hesabıyla giriş yapıp yükleyebilirsin.
               </p>
             </div>
           </div>
@@ -144,67 +196,83 @@ export function YouTubeShortsUploadModal({
           </button>
         </div>
 
-        {/* Google / YouTube Connection Status */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white px-3.5 py-2.5">
-          {connectedEmail && hasAccessToken ? (
-            <>
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-emerald-800">
-                  Google / YouTube Hesabı Bağlı
-                </p>
-                <p className="truncate text-xs text-stone-700">{connectedEmail}</p>
-              </div>
-              <button
-                type="button"
-                disabled={isBusy || isSigningIn}
-                onClick={() => void onSignIn(true)}
-                className="rounded-lg border border-stone-300 bg-[#FAF7F0] px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:border-stone-400 disabled:opacity-50 cursor-pointer"
-              >
-                {isSigningIn ? 'Bağlanıyor...' : 'Hesap / İzin Yenile'}
-              </button>
-            </>
-          ) : (
-            <>
+        {/* Independent YouTube Account Card */}
+        <div className="mt-4 rounded-xl border border-stone-200 bg-white px-3.5 py-3">
+          {connectedEmail ? (
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-stone-900">
-                  YouTube kanalına bağlan
-                </p>
-                <p className="text-[11px] text-stone-500">
-                  Videoyu kanalına yüklemek için Google hesabınla YouTube iznini onayla.
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <UserRoundCheck className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                  <p className="text-[11px] font-semibold text-emerald-800">
+                    {hasAccessToken
+                      ? 'YouTube Hesabı Bağlı'
+                      : 'Kayıtlı YouTube Hesabı'}
+                  </p>
+                  {isDifferentFromDrive && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                      Drive&apos;dan farklı hesap
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 truncate text-xs font-medium text-stone-900">
+                  {connectedDisplayName
+                    ? `${connectedDisplayName} (${connectedEmail})`
+                    : connectedEmail}
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={isSigningIn || isBusy}
-                onClick={() => void onSignIn(true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50 disabled:opacity-60 cursor-pointer shrink-0"
-              >
-                <svg
-                  viewBox="0 0 48 48"
-                  className="h-4 w-4 shrink-0"
-                  aria-hidden="true"
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isBusy || isAuthBusy}
+                  onClick={() =>
+                    void onSignIn({selectAccount: true, forceConsent: true})
+                  }
+                  className="rounded-lg border border-stone-300 bg-[#FAF7F0] px-2.5 py-1.5 text-[11px] font-medium text-stone-800 hover:border-stone-400 hover:bg-stone-100 disabled:opacity-50 cursor-pointer"
                 >
-                  <path
-                    fill="#EA4335"
-                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                  />
-                </svg>
-                <span>{isSigningIn ? 'Bağlanıyor...' : 'Google ile Bağlan'}</span>
-              </button>
-            </>
+                  {isSigningIn ? 'Açılıyor...' : 'Hesap Değiştir'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || isAuthBusy}
+                  onClick={() => void onSignOut()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-800 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <LogOut className="h-3 w-3" />
+                  <span>{isSigningOut ? 'Çıkılıyor...' : 'Çıkış Yap'}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-stone-900">
+                    YouTube kanalının bağlı olduğu Google hesabını seç
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-stone-500">
+                    Bir kez seçtiğin hesap kayıtlı kalır; istediğin zaman &ldquo;Hesap Değiştir&rdquo; ile değiştirebilirsin.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isAuthBusy || isBusy}
+                  onClick={() =>
+                    void onSignIn({selectAccount: true, forceConsent: false})
+                  }
+                  className="inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 shadow-xs hover:bg-stone-50 disabled:opacity-60 cursor-pointer shrink-0"
+                >
+                  <GoogleLogoSvg />
+                  <span>
+                    {isSigningIn ? 'Açılıyor...' : "Google ile YouTube'a Bağlan"}
+                  </span>
+                </button>
+              </div>
+            </div>
           )}
+
+          <p className="mt-2.5 border-t border-stone-100 pt-2 text-[11px] leading-relaxed text-stone-500">
+            İpucu: Farklı bir Gmail ile giriş yaparken &ldquo;Erişim engellendi / Test modu&rdquo; uyarısı görürsen, Google Cloud Console &gt; OAuth consent screen &gt; <strong>Test users</strong> listesine o YouTube mail adresini eklemen yeterlidir.
+          </p>
         </div>
 
         {/* Success View */}
@@ -218,7 +286,15 @@ export function YouTubeShortsUploadModal({
                     Video YouTube Shorts&apos;a yüklendi!
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-emerald-900">
-                    “{uploadResult.title}” başarıyla kanalına gönderildi (Durum:{' '}
+                    “{uploadResult.title}” başarıyla{' '}
+                    {connectedEmail ? (
+                      <>
+                        <strong>{connectedEmail}</strong> hesabındaki kanala
+                      </>
+                    ) : (
+                      'kanalına'
+                    )}{' '}
+                    gönderildi (Durum:{' '}
                     <strong>
                       {uploadResult.privacyStatus === 'public'
                         ? 'Herkese Açık'
@@ -412,14 +488,36 @@ export function YouTubeShortsUploadModal({
               <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900">
                 <p className="leading-relaxed">{uploadError}</p>
                 {needsReconsent && (
-                  <button
-                    type="button"
-                    disabled={isSigningIn || isBusy}
-                    onClick={() => void onSignIn(true)}
-                    className="mt-2 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-800 cursor-pointer"
-                  >
-                    YouTube Yükleme İznini Onayla
-                  </button>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isAuthBusy || isBusy}
+                      onClick={() =>
+                        void onSignIn({
+                          selectAccount: !connectedEmail,
+                          forceConsent: true,
+                        })
+                      }
+                      className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-800 cursor-pointer"
+                    >
+                      YouTube İznini Yenile
+                    </button>
+                    {connectedEmail && (
+                      <button
+                        type="button"
+                        disabled={isAuthBusy || isBusy}
+                        onClick={() =>
+                          void onSignIn({
+                            selectAccount: true,
+                            forceConsent: true,
+                          })
+                        }
+                        className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-900 hover:bg-red-100 cursor-pointer"
+                      >
+                        Farklı Hesap Seç
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -434,19 +532,39 @@ export function YouTubeShortsUploadModal({
               >
                 Vazgeç
               </button>
-              <button
-                type="button"
-                disabled={isBusy || isSigningIn || !title.trim() || !isScheduleValid}
-                onClick={() => void handleSubmit()}
-                className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>
-                  {isBusy
-                    ? 'Yükleniyor...'
-                    : "Onayla ve YouTube Shorts'a Yükle"}
-                </span>
-              </button>
+              {canUploadWithSavedAccount ? (
+                <button
+                  type="button"
+                  disabled={
+                    isBusy || isAuthBusy || !title.trim() || !isScheduleValid
+                  }
+                  onClick={() => void handleSubmit()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>
+                    {isBusy
+                      ? 'Yükleniyor...'
+                      : "Onayla ve YouTube Shorts'a Yükle"}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isBusy || isAuthBusy}
+                  onClick={() =>
+                    void onSignIn({selectAccount: true, forceConsent: false})
+                  }
+                  className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Youtube className="h-3.5 w-3.5" />
+                  <span>
+                    {isSigningIn
+                      ? 'Google Penceresi Açılıyor...'
+                      : 'Önce YouTube Hesabını Bağla'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         )}

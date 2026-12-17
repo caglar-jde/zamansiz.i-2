@@ -17,6 +17,9 @@ void setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {
   // Fallback silently if storage is restricted in embedded context
 });
 
+const FALLBACK_FIRESTORE_DATABASE_ID =
+  'ai-studio-zamansizi-2c5758c0-0601-4442-b97d-ef04d95a5ab9';
+
 const configuredDatabaseId =
   'firestoreDatabaseId' in firebaseConfig &&
   typeof (firebaseConfig as {firestoreDatabaseId?: unknown})
@@ -27,11 +30,9 @@ const configuredDatabaseId =
     ? (
         firebaseConfig as {firestoreDatabaseId: string}
       ).firestoreDatabaseId.trim()
-    : undefined;
+    : FALLBACK_FIRESTORE_DATABASE_ID;
 
-export const firestoreDb = configuredDatabaseId
-  ? getFirestore(firebaseApp, configuredDatabaseId)
-  : getFirestore(firebaseApp);
+export const firestoreDb = getFirestore(firebaseApp, configuredDatabaseId);
 
 export enum OperationType {
   CREATE = 'create',

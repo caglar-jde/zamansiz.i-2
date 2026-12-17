@@ -45,7 +45,6 @@ export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.photos.readonly',
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/drive.scripts',
-  'https://www.googleapis.com/auth/youtube.upload',
 ] as const;
 
 function createGoogleDriveProvider(options?: {
