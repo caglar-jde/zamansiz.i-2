@@ -17,10 +17,21 @@ void setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {
   // Fallback silently if storage is restricted in embedded context
 });
 
-export const firestoreDb = getFirestore(
-  firebaseApp,
-  firebaseConfig.firestoreDatabaseId,
-);
+const configuredDatabaseId =
+  'firestoreDatabaseId' in firebaseConfig &&
+  typeof (firebaseConfig as {firestoreDatabaseId?: unknown})
+    .firestoreDatabaseId === 'string' &&
+  (
+    firebaseConfig as {firestoreDatabaseId: string}
+  ).firestoreDatabaseId.trim()
+    ? (
+        firebaseConfig as {firestoreDatabaseId: string}
+      ).firestoreDatabaseId.trim()
+    : undefined;
+
+export const firestoreDb = configuredDatabaseId
+  ? getFirestore(firebaseApp, configuredDatabaseId)
+  : getFirestore(firebaseApp);
 
 export enum OperationType {
   CREATE = 'create',

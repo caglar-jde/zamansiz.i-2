@@ -38,6 +38,7 @@ import {
   Upload,
   Volume2,
   X,
+  Youtube,
 } from 'lucide-react';
 import {
   getDefaultBpmForGenre,
@@ -242,6 +243,14 @@ import {
   triggerSingleBlobDownload,
   tryShareBatchFiles,
 } from './utils/batchDownloader';
+import {YouTubeShortsUploadModal} from './components/YouTubeShortsUploadModal';
+import {
+  YouTubeInsufficientScopeError,
+  YouTubeUnauthorizedError,
+  uploadVideoToYouTubeShorts,
+  type YouTubeShortsUploadMetadataInput,
+  type YouTubeShortsUploadResult,
+} from './services/youtubeShortsUpload';
 
 const ARCHIVED_TOPICS_STORAGE_KEY = 'zamansizi_archived_topics_v1';
 
@@ -1518,6 +1527,17 @@ export default function App() {
     message: string;
     folderLink?: string;
   } | null>(null);
+  const [isYouTubeModalOpen, setIsYouTubeModalOpen] = useState(false);
+  const [youtubeUploadPhase, setYoutubeUploadPhase] = useState<
+    'idle' | 'rendering' | 'uploading' | 'done'
+  >('idle');
+  const [youtubeUploadProgress, setYoutubeUploadProgress] = useState(0);
+  const [youtubeUploadError, setYoutubeUploadError] = useState<string | null>(
+    null,
+  );
+  const [youtubeNeedsReconsent, setYoutubeNeedsReconsent] = useState(false);
+  const [youtubeUploadResult, setYoutubeUploadResult] =
+    useState<YouTubeShortsUploadResult | null>(null);
 
   // Linked 4:5 Carousel Post State (Cover + 5 Concise Insight Slides + Reflection Question Ending)
   const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
@@ -5763,12 +5783,14 @@ export default function App() {
     };
   }, [syncArchiveFromCloud, syncArchiveFromDrive]);
 
-  const handleDriveArchiveSignIn = async (): Promise<string | null> => {
+  const handleDriveArchiveSignIn = async (
+    forceConsent = false,
+  ): Promise<string | null> => {
     setIsDriveArchiveLoggingIn(true);
     setDriveArchiveError(null);
     setArchiveStatusNote(null);
     try {
-      const result = await googleDriveSignIn();
+      const result = await googleDriveSignIn({forceConsent});
       setDriveArchiveUser(result.user);
       setDriveArchiveConnected(true);
       await syncArchiveFromDrive(result.accessToken);
@@ -7178,6 +7200,77 @@ export default function App() {
     } finally {
       setActiveDriveSyncAction('idle');
       setActiveDriveSyncProgress(0);
+    }
+  };
+
+  const handleConfirmYouTubeShortsUpload = async (
+    metadata: YouTubeShortsUploadMetadataInput,
+  ) => {
+    if (
+      youtubeUploadPhase === 'rendering' ||
+      youtubeUploadPhase === 'uploading' ||
+      isExportingVideo ||
+      activeDriveSyncAction !== 'idle' ||
+      isBuildingVideo
+    ) {
+      return;
+    }
+
+    setYoutubeUploadError(null);
+    setYoutubeNeedsReconsent(false);
+    setYoutubeUploadResult(null);
+
+    setIsPlaying(false);
+    setMusicPreviewPlaying(false);
+    synthPlayerRef.current?.stop();
+
+    let token = getGoogleDriveAccessToken();
+    if (!token) {
+      token = await handleDriveArchiveSignIn(true);
+      if (!token) {
+        setYoutubeUploadError(
+          'YouTube Shorts yüklemesi için Google hesabınızla giriş yapıp izin vermelisiniz.',
+        );
+        return;
+      }
+    }
+
+    try {
+      setYoutubeUploadPhase('rendering');
+      setYoutubeUploadProgress(0);
+
+      const videoBlob = await buildReelsVideoBlob((pct) => {
+        setYoutubeUploadProgress(pct);
+      });
+
+      setYoutubeUploadPhase('uploading');
+      setYoutubeUploadProgress(0);
+
+      const result = await uploadVideoToYouTubeShorts(token, {
+        videoBlob,
+        metadata,
+        onProgress: (pct) => setYoutubeUploadProgress(pct),
+      });
+
+      setYoutubeUploadProgress(100);
+      setYoutubeUploadResult(result);
+      setYoutubeUploadPhase('done');
+    } catch (err) {
+      if (
+        err instanceof YouTubeUnauthorizedError ||
+        err instanceof YouTubeInsufficientScopeError
+      ) {
+        clearGoogleDriveAccessToken();
+        setDriveArchiveConnected(false);
+        setYoutubeNeedsReconsent(true);
+      }
+      setYoutubeUploadError(
+        err instanceof Error
+          ? err.message
+          : "YouTube Shorts'a yükleme sırasında beklenmeyen bir hata oluştu.",
+      );
+      setYoutubeUploadPhase('idle');
+      setYoutubeUploadProgress(0);
     }
   };
 
@@ -11997,7 +12090,9 @@ export default function App() {
                       isExportingVideo ||
                       activeDriveSyncAction !== 'idle' ||
                       isGeneratingVoice ||
-                      isBuildingVideo
+                      isBuildingVideo ||
+                      youtubeUploadPhase === 'rendering' ||
+                      youtubeUploadPhase === 'uploading'
                     }
                     onClick={handleExportVideo}
                     className="inline-flex items-center gap-2 rounded-lg bg-amber-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-amber-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -12017,7 +12112,9 @@ export default function App() {
                         isExportingVideo ||
                         activeDriveSyncAction !== 'idle' ||
                         isGeneratingVoice ||
-                        isBuildingVideo
+                        isBuildingVideo ||
+                        youtubeUploadPhase === 'rendering' ||
+                        youtubeUploadPhase === 'uploading'
                       }
                       onClick={() => void handleSyncActiveDriveProject('create')}
                       className="inline-flex items-center gap-2 rounded-lg border border-amber-700/60 bg-amber-50 px-4 py-2.5 text-sm font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -12030,7 +12127,68 @@ export default function App() {
                       </span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    disabled={
+                      isExportingVideo ||
+                      activeDriveSyncAction !== 'idle' ||
+                      isGeneratingVoice ||
+                      isBuildingVideo ||
+                      youtubeUploadPhase === 'rendering' ||
+                      youtubeUploadPhase === 'uploading'
+                    }
+                    onClick={() => {
+                      setYoutubeUploadError(null);
+                      setYoutubeNeedsReconsent(false);
+                      if (youtubeUploadPhase === 'done') {
+                        setYoutubeUploadPhase('idle');
+                        setYoutubeUploadProgress(0);
+                      }
+                      setIsYouTubeModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-lg border border-red-700/55 bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Youtube className="h-4 w-4" />
+                    <span>
+                      {youtubeUploadPhase === 'rendering'
+                        ? `MP4 Hazırlanıyor (%${youtubeUploadProgress})`
+                        : youtubeUploadPhase === 'uploading'
+                          ? `YouTube'a Yükleniyor (%${youtubeUploadProgress})`
+                          : "YouTube Shorts'a Yükle"}
+                    </span>
+                  </button>
                 </div>
+
+                {youtubeUploadResult && !isYouTubeModalOpen && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 text-xs text-emerald-950">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                      <span>
+                        YouTube Shorts&apos;a yüklendi:{' '}
+                        <strong>{youtubeUploadResult.title}</strong>
+                      </span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <a
+                        href={youtubeUploadResult.studioEditUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold underline underline-offset-2 hover:opacity-80"
+                      >
+                        YouTube Studio&apos;da Aç
+                      </a>
+                      <a
+                        href={youtubeUploadResult.shortsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold underline underline-offset-2 hover:opacity-80"
+                      >
+                        Shorts&apos;ta Aç
+                      </a>
+                    </div>
+                  </div>
+                )}
 
                 {!activeDriveProject && activeDriveSyncNotice && (
                   <div
@@ -13283,6 +13441,39 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <YouTubeShortsUploadModal
+        isOpen={isYouTubeModalOpen}
+        defaultTitle={videoTitle || topicInput || DEFAULT_KINTSUGI_TOPIC}
+        defaultDescription={`${(customReelsCaption.trim() || generatedSocialCopy.reelsCaption).trim()}\n\n${(customHashtagsText.trim() || generatedSocialCopy.hashtagLine).trim()}`.trim()}
+        hashtags={generatedSocialCopy.hashtags}
+        language={languageMode}
+        connectedEmail={driveArchiveUser?.email ?? null}
+        hasAccessToken={
+          driveArchiveConnected && Boolean(getGoogleDriveAccessToken())
+        }
+        isSigningIn={isDriveArchiveLoggingIn}
+        uploadPhase={youtubeUploadPhase}
+        uploadProgress={youtubeUploadProgress}
+        uploadError={youtubeUploadError}
+        needsReconsent={youtubeNeedsReconsent}
+        uploadResult={youtubeUploadResult}
+        onClose={() => {
+          if (
+            youtubeUploadPhase === 'rendering' ||
+            youtubeUploadPhase === 'uploading'
+          ) {
+            return;
+          }
+          setIsYouTubeModalOpen(false);
+        }}
+        onSignIn={async (forceConsent = true) => {
+          setYoutubeUploadError(null);
+          setYoutubeNeedsReconsent(false);
+          await handleDriveArchiveSignIn(forceConsent);
+        }}
+        onConfirmUpload={handleConfirmYouTubeShortsUpload}
+      />
 
       <OfflineIndicator />
     </div>

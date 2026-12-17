@@ -45,6 +45,7 @@ export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.photos.readonly',
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/drive.scripts',
+  'https://www.googleapis.com/auth/youtube.upload',
 ] as const;
 
 function createGoogleDriveProvider(options?: {
@@ -125,26 +126,28 @@ export const initGoogleDriveAuth = (
   });
 };
 
-export const googleDriveSignIn = async (): Promise<{
+export const googleDriveSignIn = async (options?: {
+  forceConsent?: boolean;
+}): Promise<{
   user: User;
   accessToken: string;
 }> => {
   try {
     isSigningIn = true;
     const rememberedEmail = auth.currentUser?.email ?? null;
-    // Skip forced consent screen when user already granted Drive access;
+    // Skip forced consent screen unless explicitly requested (e.g. newly added YouTube scope);
     // pass login_hint so Google immediately picks the remembered account.
     let result = await signInWithPopup(
       auth,
       createGoogleDriveProvider({
         loginHint: rememberedEmail,
-        forceConsent: false,
+        forceConsent: Boolean(options?.forceConsent),
       }),
     );
     let credential = GoogleAuthProvider.credentialFromResult(result);
 
-    // Fallback once with explicit consent only if Google omitted the Drive token
-    if (!credential?.accessToken) {
+    // Fallback once with explicit consent only if Google omitted the OAuth token
+    if (!credential?.accessToken && !options?.forceConsent) {
       result = await signInWithPopup(
         auth,
         createGoogleDriveProvider({
@@ -157,7 +160,7 @@ export const googleDriveSignIn = async (): Promise<{
 
     if (!credential?.accessToken) {
       throw new Error(
-        'Google Drive erişim izni alınamadı. Lütfen izin ekranında Drive erişimini onaylayın.',
+        'Google hesap erişim izni alınamadı. Lütfen izin ekranında gerekli izinleri onaylayın.',
       );
     }
     cachedAccessToken = credential.accessToken;
